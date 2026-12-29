@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">NOIR Dialer Helper</string>
+    <string name="experimental">Experimental</string>
+    <string name="ready">Shizuku or Shevery is ready.</string>
+    <string name="not_running">Shizuku or Shevery is not running. Start it first.</string>
+    <string name="not_allowed">Shizuku or Shevery runs, but does not allow this app yet.</string>
+    <string name="allow">Allow</string>
+    <string name="test_title">Sound test</string>
+    <string name="test_text">Finds out whether your phone can record both voices and whether an assistant could speak in your calls.\n\n1. Call a second phone, with any phone app or with another app such as Discord, and answer it there. Keep the two phones apart, best in two rooms with a second person. Otherwise this phone hears both voices by itself.\n2. Come back here during the call and tap Start.\n3. Do what appears here. At the end, a voice on the second phone asks you to say something and repeats it.\n\nNothing is saved or sent. The result shows no numbers or names.</string>
+    <string name="start">Start</string>
+    <string name="step_quiet">Nobody speaks…</string>
+    <string name="step_you">Now YOU speak, into this phone</string>
+    <string name="step_other">Now speak into the OTHER phone</string>
+    <string name="step_speak">Listen on the OTHER phone, and do not speak yet…</string>
+    <string name="step_answer">Now answer into the OTHER phone</string>
+    <string name="step_repeat">Listen: your answer comes back</string>
+    <string name="sentence">Hello. This is a test of NOIR Dialer. If you can hear this sentence, please say something after I stop, and I will repeat it.</string>
+    <string name="result_both">Recording: both voices were heard.</string>
+    <string name="result_you">Recording: only your voice was heard.</string>
+    <string name="result_other">Recording: only the other voice was heard.</string>
+    <string name="result_none">Recording: no voice was heard.</string>
+    <string name="result_no_speaking">Speaking: this phone refused it.</string>
+    <string name="heard_question">Did you hear your own answer again on the other phone?</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="copy">Copy result</string>
+    <string name="no_call">There is no call right now. Call the second phone first.</string>
+    <string name="no_access">Shizuku or Shevery did not answer.</string>
+    <string name="busy">Another recording is running.</string>
+    <string name="backup_title">Recording without Shevery</string>
+    <string name="backup_text">A backup for recording calls when Shizuku or Shevery is not running, for example after a restart. The helper cannot read your screen with it. The agent cannot speak this way.</string>
+    <string name="backup_on">The backup is on.</string>
+    <string name="backup_open">Turn on in Android\'s settings</string>
+    <string name="backup_microphone">Allow the microphone</string>
+</resources>

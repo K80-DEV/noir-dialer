@@ -1,0 +1,252 @@
+package dev.k80.noir.dialer.agent
+
+import android.content.Context
+import android.os.ParcelFileDescriptor
+import android.telecom.Call
+import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.R
+import dev.k80.noir.dialer.call.Calls
+import dev.k80.noir.dialer.call.LiveCall
+import dev.k80.noir.dialer.call.Ringer
+import dev.k80.noir.dialer.data.Recording
+import dev.k80.noir.dialer.data.Settings
+import dev.k80.noir.dialer.data.Talk
+import dev.k80.noir.dialer.link.IPhoneHelper
+import dev.k80.noir.dialer.link.M4aFile
+import dev.k80.noir.dialer.record.HelperLink
+import dev.k80.noir.dialer.rules.AgentAccess
+import dev.k80.noir.dialer.rules.Plan
+import dev.k80.noir.dialer.rules.Proof
+import dev.k80.noir.talk.INoirTalk
+import java.io.File
+import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Puts the agent on a call: gets NOIR and the helper ready, answers, lets it talk, and keeps what was said. */
+class CallAgent(private val context: Context) {
+    enum class Phase { IDLE, PREPARING, TALKING, ASKING_USER }
+    data class State(val call: Int = 0, val phase: Phase = Phase.IDLE, val lines: List<Line> = emptyList(), val facts: Facts = Facts(), val problem: String = "")
+
+    class NotReady(message: String) : IOException(message)
+    private class Ready(val talk: INoirTalk, val info: NoirInfo, val helper: IPhoneHelper)
+
+    val state = MutableStateFlow(State())
+    val noir = NoirLink(context)
+    private val helper = HelperLink(context)
+    private val app get() = PhoneApp.of(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ringer = Ringer(context)
+
+    /** Lets a call ring after all that was kept silent for the agent. */
+    @Volatile var ringLoud: (Int) -> Unit = {}
+
+    /** The user speaks for themselves again. */
+    @Volatile var backToUser: (Int) -> Unit = {}
+
+    @Volatile private var job: Job? = null
+    @Volatile private var holder = 0
+    @Volatile private var taken = false
+    @Volatile private var asking: CompletableDeferred<Boolean>? = null
+    private val waiting = HashMap<Int, Job>()
+
+    fun handles(call: Int) = holder == call && job?.isActive == true
+
+    /** For a call that has just begun to ring. True if it should stay silent for now. */
+    fun offered(call: LiveCall, plan: Plan): Boolean {
+        if (plan == Plan.SCREEN) { start(call, Role.SCREEN); return true }
+        if (plan == Plan.RING_THEN_AGENT) synchronized(waiting) {
+            waiting[call.id] = scope.launch {
+                val begin = System.currentTimeMillis()
+                try {
+                    // NOIR may take seconds to start, so it is woken as soon as the phone rings.
+                    if (job?.isActive != true) noir.connect(8_000)
+                    delay((app.settings.text(Settings.AGENT_SECONDS).toLongOrNull() ?: 18).coerceIn(5, 60) * 1000 - (System.currentTimeMillis() - begin))
+                    if (now(call.id)?.ringing == true) start(call, Role.VOICEMAIL)
+                } finally {
+                    if (job?.isActive != true) noir.release()
+                }
+            }
+        }
+        return false
+    }
+
+    /** The button on the call screen. */
+    fun hand(call: LiveCall) = start(call, if (call.ringing) Role.VOICEMAIL else Role.HANDED)
+
+    /** The user wants the call back, or takes the one that the agent offers. */
+    fun takeOver() {
+        taken = true
+        if (asking?.complete(true) != true) job?.cancel()
+    }
+
+    /** The user has no time for the caller. The agent goes on alone. */
+    fun notNow() { asking?.complete(false) }
+
+    fun gone(call: Int) {
+        synchronized(waiting) { waiting.remove(call)?.cancel() }
+        if (holder == call) { asking?.complete(false); job?.cancel() }
+    }
+
+    private fun now(id: Int) = Calls.all.value.firstOrNull { it.id == id && !it.over }
+
+    @Synchronized
+    private fun start(call: LiveCall, role: Role) {
+        if (call.emergency || job?.isActive == true) return
+        holder = call.id
+        taken = false
+        state.value = State(call.id, Phase.PREPARING)
+        job = scope.launch {
+            var problem = ""
+            try {
+                talk(call, role)
+            } catch (over: CancellationException) {
+                if (now(call.id) == null || taken) throw over
+                problem = over.message ?: "?"
+            } catch (wrong: Exception) {
+                problem = wrong.message ?: wrong.javaClass.simpleName
+                // The caller already hears the line, but nobody speaks. Now only the user can help.
+                if (role != Role.HANDED && now(call.id)?.ringing == false && !fetch(call, state.value.facts)) now(call.id)?.let(Calls::hangUp)
+            } finally {
+                withContext(NonCancellable) {
+                    ringer.stop()
+                    noir.release()
+                    helper.release()
+                    if (now(call.id)?.ringing == false) { Calls.mute(false); backToUser(call.id) }
+                    state.update { it.copy(phase = Phase.IDLE, problem = problem) }
+                    // Whatever fails, a person at the other end must not be lost.
+                    if (problem.isNotEmpty() && now(call.id)?.ringing == true) ringLoud(call.id)
+                }
+            }
+        }
+    }
+
+    /** Whether the agent could answer now. Throws what is missing. */
+    private suspend fun ready(): Ready {
+        fun no(text: Int, vararg what: Any): Nothing = throw NotReady(context.getString(text, *what))
+        when (helper.state()) {
+            HelperLink.State.READY -> Unit
+            HelperLink.State.MISSING -> no(R.string.helper_missing)
+            HelperLink.State.FOREIGN -> no(R.string.helper_foreign)
+            HelperLink.State.NOT_RUNNING, HelperLink.State.NOT_ALLOWED -> no(R.string.record_no_access)
+            HelperLink.State.SILENT -> no(R.string.record_no_answer)
+        }
+        val ear = helper.connect() ?: no(R.string.record_no_answer)
+        if ((helper.ask(3) { ear.version() } ?: 0) < 3) no(R.string.helper_old)
+        val talk = noir.connect(8_000) ?: no(R.string.noir_missing)
+        val info = withTimeoutOrNull(15_000) { noir.info(talk) } ?: no(R.string.noir_silent)
+        if (info.missing.isNotEmpty()) no(R.string.noir_incomplete, info.missing.joinToString())
+        val unknown = info.online - app.settings.list(Settings.AGENT_AGREED).toSet()
+        if (unknown.isNotEmpty()) no(R.string.noir_not_agreed, unknown.joinToString())
+        return Ready(talk, info, ear)
+    }
+
+    private suspend fun talk(call: LiveCall, role: Role) {
+        val ready = ready()
+        // The user may have answered or the caller given up while everything was prepared.
+        val before = now(call.id) ?: return
+        if (role != Role.HANDED) {
+            if (!before.ringing) return
+            Calls.answer(before)
+            withTimeoutOrNull(10_000) { Calls.all.first { all -> all.none { it.id == call.id } || all.any { it.id == call.id && it.state == Call.STATE_ACTIVE } } } ?: throw IOException(context.getString(R.string.agent_no_line))
+        }
+        if (now(call.id) == null) return
+        if (app.settings.on(Settings.AGENT_MUTE, true)) Calls.mute(true)
+        // The path into the call opens a moment after the call itself.
+        var open = false
+        for (attempt in 1..10) { open = helper.wait { ready.helper.canTalk() }; if (open) break; delay(300) }
+        if (!open) throw IOException(context.getString(R.string.agent_no_line))
+
+        val known = app.people.label(call.number)
+        val trust = AgentAccess.person(call.number, app.data.trusted())?.takeIf { call.number.isNotEmpty() }
+        val facts = OwnFacts(context)
+        val names = listOf(ready.info.user) + app.settings.list(Settings.AGENT_USER_NAMES)
+        val user = if (known != null || app.settings.on(Settings.AGENT_NAME_ALL)) ready.info.user else ""
+        val setting = AgentRules.Setting(
+            role, ready.info.agent, ready.info.agentPronouns, user, ready.info.userPronouns.takeIf { user.isNotEmpty() }.orEmpty(), known.orEmpty(), canConnect = role != Role.VOICEMAIL,
+            allowed = trust?.let { facts.texts(it, AgentAccess.topics(call.number, call.genuine, false, listOf(it))) }.orEmpty(),
+            mayAskCode = trust != null && trust.codeWord.isNotBlank() && trust.proof in setOf(Proof.EITHER, Proof.BOTH, Proof.CODE), own = app.settings.text(Settings.AGENT_PROMPT),
+        )
+        val file = File(app.recorder.folder, DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now()) + "_agent${call.id}.m4a")
+        // The file has to be kept here, or Android closes it while the tape still writes.
+        val place = if (app.settings.on(Settings.AGENT_TAPE, true)) ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE) else null
+        val tape = place?.let { AgentTape(M4aFile(it.fileDescriptor, SpeechCutter.RATE, 32_000)) }
+        val begin = System.currentTimeMillis()
+        state.update { it.copy(phase = Phase.TALKING) }
+        val wire = CallWire(noir, ready.talk, helper, ready.helper, tape) { fetch(call, it) }
+        var outcome: Outcome? = null
+        try {
+            wire.open()
+            outcome = AgentTalk(
+                wire, { rules, question -> noir.ask(ready.talk, rules, question) }, phrases(role, ready.info, user), setting, names.filter { it.isNotBlank() },
+                app.settings.list(Settings.AGENT_NOT_ME), app.data.talks().filter { it.ending == Ending.NOT_ME }.map { it.facts.company }.filter { it.isNotBlank() }.distinct(),
+                trust, { trust?.let { facts.texts(it, AgentAccess.topics(call.number, call.genuine, true, listOf(it))) }.orEmpty() },
+            ) { lines, found -> state.update { it.copy(lines = lines, facts = found) } }.run()
+        } finally {
+            withContext(NonCancellable) {
+                wire.close()
+                tape?.close()
+                runCatching { place?.close() }
+                val shown = state.value
+                keep(call, role, known, outcome ?: Outcome(if (taken) Ending.TAKEN else if (shown.lines.any { it.caller }) Ending.MESSAGE else Ending.SILENT, shown.facts, shown.lines), begin, file, tape?.millis ?: 0)
+            }
+        }
+        if (outcome.ending != Ending.TAKEN) now(call.id)?.let(Calls::hangUp)
+    }
+
+    private suspend fun fetch(call: LiveCall, facts: Facts): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        asking = answer
+        state.update { it.copy(phase = Phase.ASKING_USER, facts = facts) }
+        app.notifier.agentAsks(call, listOf(facts.name, facts.company, facts.reason).filter { it.isNotBlank() }.joinToString(" · "))
+        ringer.start()
+        return try {
+            withTimeoutOrNull(25_000) { answer.await() } == true
+        } finally {
+            asking = null
+            ringer.stop()
+            now(call.id)?.let(app.notifier::show)
+            state.update { it.copy(phase = Phase.TALKING) }
+        }
+    }
+
+    private fun keep(call: LiveCall, role: Role, known: String?, outcome: Outcome, begin: Long, file: File, millis: Long) {
+        val name = known ?: listOf(outcome.facts.name, outcome.facts.company).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { call.number }
+        val text = outcome.lines.joinToString("\n") { (if (it.caller) "" else "» ") + it.text }
+        val sound = millis > 1_000 && file.length() > 0
+        if (sound) {
+            val made = Recording(0, file.name, call.number, name, call.incoming, begin, millis, transcript = text)
+            val saved = made.copy(id = app.data.save(made))
+            if (app.settings.on(Settings.UPLOAD_AGENT)) app.uploads.added(saved)
+        } else file.delete()
+        val talk = Talk(0, call.number, name, begin, role, outcome.ending, outcome.facts, text, if (sound) file.name else "")
+        val id = app.data.save(talk)
+        if (outcome.ending == Ending.MESSAGE || outcome.ending == Ending.TROUBLE) app.notifier.message(talk.copy(id = id))
+    }
+
+    private fun phrases(role: Role, info: NoirInfo, user: String): Phrases {
+        fun own(key: String, usual: Int) = app.settings.text(key).ifBlank { context.getString(usual) }
+        val who = context.getString(when { info.agent.isBlank() && user.isBlank() -> R.string.agent_nameless; user.isBlank() -> R.string.agent_named; info.agent.isBlank() -> R.string.agent_of; else -> R.string.agent_named_of }, info.agent, user)
+        return Phrases(
+            own(when (role) { Role.SCREEN -> Settings.SAY_SCREEN; Role.VOICEMAIL -> Settings.SAY_VOICEMAIL; Role.HANDED -> Settings.SAY_HANDED },
+                when (role) { Role.SCREEN -> R.string.say_screen; Role.VOICEMAIL -> R.string.say_voicemail; Role.HANDED -> R.string.say_handed }).replace("{agent}", who),
+            if (app.settings.on(Settings.AGENT_TAPE, true) && app.settings.on(Settings.AGENT_TELL_TAPE, true)) own(Settings.SAY_RECORDED, R.string.say_recorded) else "",
+            context.getString(R.string.say_there), context.getString(R.string.say_goodbye), own(Settings.SAY_NOT_ME, R.string.say_not_me), context.getString(R.string.say_not_available),
+            context.getString(R.string.say_moment), context.getString(R.string.say_again), context.getString(R.string.say_leave),
+        )
+    }
+}

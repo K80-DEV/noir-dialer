@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOIR Dialer</title>
+<link rel="stylesheet" href="/page.css">
+</head>
+<body>
+<header><h1>NOIR <span>Phone</span></h1><button id="leave" hidden></button></header>
+<form id="enter" hidden><label for="code">Code</label><input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus><button>→</button><p id="wrong" role="alert"></p></form>
+<main id="main" hidden>
+<section id="live" aria-live="polite"></section>
+<nav id="tabs"></nav>
+<input id="search" type="search">
+<ul id="list"></ul>
+</main>
+<script src="/page.js"></script>
+</body>
+</html>

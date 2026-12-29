@@ -1,0 +1,107 @@
+package dev.k80.noir.dialer.call
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import android.telecom.Call
+import dev.k80.noir.dialer.MainActivity
+import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.R
+import dev.k80.noir.dialer.data.Talk
+
+class CallNotifier(private val context: Context) {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
+    init {
+        val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+        manager.createNotificationChannels(listOf(
+            NotificationChannel(RINGING, context.getString(R.string.channel_ringing), NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), sound)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 1000, 1000, 1000, 1000)
+            },
+            NotificationChannel(SILENT, context.getString(R.string.channel_silent), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) },
+            NotificationChannel(MESSAGE, context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(ONGOING, context.getString(R.string.channel_ongoing), NotificationManager.IMPORTANCE_LOW),
+        ))
+    }
+
+    fun changed(text: String) = manager.notify("changed", text.hashCode(), Notification.Builder(context, MESSAGE).setSmallIcon(R.drawable.ic_agent).setContentTitle(text).setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+
+    /** The line says that messages wait at its service. */
+    fun voicemail(line: Long, name: String, count: Int, loud: Boolean) {
+        if (count == 0) return manager.cancel("line", line.toInt())
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify("line", line.toInt(), Notification.Builder(context, MESSAGE).setSmallIcon(R.drawable.ic_messages).setContentTitle(name).setContentText(context.getString(R.string.sip_voicemails, count)).setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(!loud).build())
+    }
+
+    fun show(call: LiveCall) {
+        val open = PendingIntent.getActivity(context, 0, CallActivity.intent(context), PendingIntent.FLAG_IMMUTABLE)
+        val title = call.name.ifEmpty { context.getString(R.string.hidden_number) }
+        val waiting = call.ringing && Calls.all.value.any { it.id != call.id && it.state == Call.STATE_ACTIVE }
+        // During another call Android plays its own soft tone.
+        val notice = Notification.Builder(context, if (!call.ringing || waiting) ONGOING else if (call.silent) SILENT else RINGING)
+            .setSmallIcon(R.drawable.ic_call).setContentTitle(title).setContentText(context.getString(if (call.ringing) R.string.incoming_call else R.string.ongoing_call))
+            .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setVisibility(Notification.VISIBILITY_PUBLIC)
+        if (call.ringing) notice.setFullScreenIntent(open, true) else notice.setOnlyAlertOnce(true)
+        val person = Person.Builder().setName(title).setImportant(true).build()
+        if (Build.VERSION.SDK_INT >= 31) {
+            notice.style = if (call.ringing) Notification.CallStyle.forIncomingCall(person, act(call, DECLINE), PendingIntent.getActivity(context, call.id, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE))
+            else Notification.CallStyle.forOngoingCall(person, act(call, DECLINE))
+        } else {
+            if (call.ringing) notice.addAction(Notification.Action.Builder(null, context.getString(R.string.answer), PendingIntent.getActivity(context, call.id, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE)).build())
+            notice.addAction(Notification.Action.Builder(null, context.getString(R.string.hang_up), act(call, DECLINE)).build())
+        }
+        if (!call.ringing && call.since > 0) notice.setWhen(call.since).setUsesChronometer(true).setShowWhen(true)
+        val made = notice.build()
+        // Rings until somebody answers, not only once.
+        if (call.ringing && !call.silent) made.flags = made.flags or Notification.FLAG_INSISTENT
+        manager.notify("call", call.id, made)
+    }
+
+    /** The agent has found out who it is and asks the user to the phone. */
+    fun agentAsks(call: LiveCall, who: String) {
+        val open = PendingIntent.getActivity(context, 0, CallActivity.intent(context), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify("call", call.id, Notification.Builder(context, SILENT).setSmallIcon(R.drawable.ic_call).setContentTitle(context.getString(R.string.agent_asks, who.ifEmpty { call.name.ifEmpty { context.getString(R.string.hidden_number) } }))
+            .setContentText(context.getString(R.string.agent_asks_text)).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setFullScreenIntent(open, true).build())
+    }
+
+    /** What a caller told the agent. The message itself is hidden on the lock screen. */
+    fun message(talk: Talk) {
+        val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java).setAction(MainActivity.MESSAGES).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val text = talk.facts.message.ifBlank { talk.facts.reason }.ifBlank { context.getString(R.string.agent_no_words) }
+        manager.notify("message", talk.id.toInt(), Notification.Builder(context, MESSAGE).setSmallIcon(R.drawable.ic_call).setContentTitle(context.getString(R.string.agent_message, talk.name.ifEmpty { context.getString(R.string.hidden_number) }))
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
+    }
+
+    fun gone(id: Int) = manager.cancel("call", id)
+
+    private fun act(call: LiveCall, what: String) = PendingIntent.getBroadcast(
+        context, call.id, Intent(context, CallReceiver::class.java).setAction(what).putExtra(CallActivity.CALL, call.id), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    companion object {
+        const val DECLINE = "decline"
+        private const val RINGING = "ringing"
+        private const val SILENT = "silent"
+        private const val MESSAGE = "messages"
+        private const val ONGOING = "ongoing"
+    }
+}
+
+/** The buttons in the notification. */
+class CallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val call = Calls.all.value.firstOrNull { it.id == intent.getIntExtra(CallActivity.CALL, 0) } ?: return PhoneApp.of(context).notifier.gone(intent.getIntExtra(CallActivity.CALL, 0))
+        if (intent.action == CallNotifier.DECLINE) Calls.hangUp(call)
+    }
+}

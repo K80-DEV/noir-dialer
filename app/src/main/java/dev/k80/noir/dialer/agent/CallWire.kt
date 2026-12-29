@@ -1,0 +1,127 @@
+package dev.k80.noir.dialer.agent
+
+import android.os.ParcelFileDescriptor
+import dev.k80.noir.dialer.link.IPhoneHelper
+import dev.k80.noir.dialer.record.HelperLink
+import dev.k80.noir.talk.INoirTalk
+import java.io.IOException
+import java.io.InputStream
+import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The real line: the helper brings the caller's sound and speaks into the call, NOIR turns sound into words and back. */
+class CallWire(
+    private val noir: NoirLink, private val talk: INoirTalk, private val link: HelperLink, private val helper: IPhoneHelper,
+    private val tape: AgentTape?, private val onFetch: suspend (Facts) -> Boolean,
+) : Wire {
+    private val sentences = Channel<ByteArray>(Channel.UNLIMITED)
+    private var input: InputStream? = null
+    @Volatile private var speaking = 0
+
+    suspend fun open() {
+        val (from, to) = ParcelFileDescriptor.createPipe()
+        val problem = link.wait { to.use { helper.listen(it, SpeechCutter.RATE) } }
+        if (problem.isNotEmpty()) { from.close(); throw IOException(problem) }
+        val sound = ParcelFileDescriptor.AutoCloseInputStream(from).also { input = it }
+        thread(name = "caller") {
+            val cutter = SpeechCutter()
+            runCatching {
+                while (true) {
+                    val part = ByteArray(SpeechCutter.PART)
+                    if (!whole(sound, part)) break
+                    tape?.caller(part)
+                    cutter.add(part)?.let(sentences::trySend)
+                    speaking = cutter.spokenMillis
+                }
+            }
+            speaking = 0
+            sentences.close()
+        }
+    }
+
+    private fun whole(from: InputStream, part: ByteArray): Boolean {
+        var count = 0
+        while (count < part.size) { val more = from.read(part, count, part.size - count); if (more < 0) return false; count += more }
+        return true
+    }
+
+    override suspend fun hear(millis: Long): String? {
+        while (true) {
+            val next = withTimeoutOrNull(millis) { sentences.receiveCatching() }
+            if (next == null) { if (speaking > 0) continue else return null }
+            var sound = next.getOrNull() ?: throw IOException("The sound of the call ended.")
+            // What was said while the last sentence was being understood belongs together.
+            while (true) sound += sentences.tryReceive().getOrNull() ?: break
+            return noir.hear(talk, sound.takeLast(MOST))
+        }
+    }
+
+    private fun ByteArray.takeLast(most: Int) = if (size <= most) this else copyOfRange(size - most, size)
+
+    override suspend fun say(text: String) = coroutineScope {
+        val voice = noir.say(talk, text)
+        voice.sound.use { sound ->
+            val head = ByteArray(4)
+            if (!withContext(Dispatchers.IO) { runInterruptible { whole(sound, head) } }) throw IOException(voice.problem.ifEmpty { "No voice" })
+            val rate = head.foldIndexed(0) { i, all, byte -> all or ((byte.toInt() and 0xFF) shl (8 * i)) }
+            if (rate !in 8_000..48_000) throw IOException("No voice")
+            val (from, to) = ParcelFileDescriptor.createPipe()
+            val spoken = async { link.wait { from.use { helper.speak(it, rate) } } }
+            thread(name = "voice out") {
+                ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
+                    val part = ByteArray(rate / 10 * 2)
+                    // Closed by the other side if the caller interrupts. Then there is nothing left to do.
+                    runCatching {
+                        while (true) {
+                            val some = fill(sound, part)
+                            if (some == 0) break
+                            tape?.agent(AgentTape.convert(part.copyOf(some), rate))
+                            out.write(part, 0, some)
+                        }
+                    }
+                }
+            }
+            var interrupted = false
+            while (!spoken.isCompleted) {
+                if (speaking >= INTERRUPT) { interrupted = true; break }
+                delay(50)
+            }
+            if (interrupted) {
+                link.wait { helper.stopSpeaking() }
+                tape?.hush()
+                sound.close()
+                withTimeoutOrNull(2_000) { spoken.await() }
+                spoken.cancel()
+            } else {
+                val problem = spoken.await()
+                if (problem.isNotEmpty()) throw IOException(problem)
+            }
+        }
+    }
+
+    private fun fill(from: InputStream, part: ByteArray): Int {
+        var count = 0
+        while (count < part.size) { val more = from.read(part, count, part.size - count); if (more < 0) break; count += more }
+        return count - count % 2
+    }
+
+    override suspend fun fetch(facts: Facts): Boolean = onFetch(facts).also { while (sentences.tryReceive().isSuccess) Unit }
+
+    suspend fun close() {
+        withTimeoutOrNull(3_000) { runCatching { link.wait { helper.stopSpeaking(); helper.stopListening() } } }
+        runCatching { input?.close() }
+    }
+
+    private companion object {
+        /** A short "yes" does not stop the agent. */
+        const val INTERRUPT = 600
+        const val MOST = 60 * SpeechCutter.RATE * 2
+    }
+}

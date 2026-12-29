@@ -1,0 +1,9 @@
+<!-- Unencrypted addresses are only used in one's own network; send/Addresses.kt looks after that. Certificates that the user has installed count, for servers at home. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only an app signed with the same key gets this. Both apps name it, so either can be installed first. -->
+    <permission android:name="dev.k80.noir.dialer.permission.HELPER" android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.hamondev.shevery" />
+    </queries>
+    <application android:label="@string/app_name" android:icon="@drawable/ic_helper" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
+        <activity android:name=".HelperActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".HelperService" android:exported="true" android:permission="dev.k80.noir.dialer.permission.HELPER" />
+        <service android:name=".BackupEar" android:exported="true" android:label="@string/backup_title" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/backup_ear" />
+        </service>
+        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku;${applicationId}.shevery" android:enabled="true" android:exported="true"
+            android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <meta-data android:name="com.hamondev.shevery.client.PRIVILEGED_API_SUPPORT" android:value="true" />
+    </application>
+</manifest>
