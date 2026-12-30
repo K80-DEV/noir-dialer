@@ -249,6 +249,7 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
             if (info.missing.isNotEmpty()) no(R.string.noir_incomplete, info.missing.joinToString())
             val unknown = info.online - app.settings.list(Settings.AGENT_AGREED).toSet()
             if (unknown.isNotEmpty()) no(R.string.noir_not_agreed, unknown.joinToString())
+            if (info.online.isNotEmpty() && !hasValidatedNetwork()) throw NotReady("No internet connection available for online agent screening.")
             talk to info
         }
         val ear = helperTask.await()
@@ -257,10 +258,6 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
     }
 
     private suspend fun talk(call: LiveCall, role: Role) {
-        if (!hasValidatedNetwork()) {
-            state.update { it.copy(phase = Phase.IDLE, problem = "No internet connection available for agent screening.") }
-            return
-        }
         val ready = ready()
         // The user may have answered or the caller given up while everything was prepared.
         val before = now(call.id) ?: return

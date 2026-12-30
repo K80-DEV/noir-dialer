@@ -58,8 +58,9 @@ class PhoneCallService : InCallService() {
         }
         val emergency = call.details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) ||
             number.isNotEmpty() && runCatching { getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(false)
-        val label = app.people.label(number)
-        entries[call] = Entry(Calls.newId(), label, emergency, label == null && !emergency && runCatching { app.spam.lists(number) }.getOrDefault(false), listener)
+        val contactName = app.people.name(number)
+        val label = contactName ?: number.takeIf { it.isNotEmpty() }?.let(app.data::tag)
+        entries[call] = Entry(Calls.newId(), label, emergency, contactName == null && !emergency && runCatching { app.spam.lists(number) }.getOrDefault(false), listener)
         call.registerCallback(listener)
         if (state(call) == Call.STATE_RINGING) {
             val entry = entries.getValue(call)
@@ -67,7 +68,7 @@ class PhoneCallService : InCallService() {
             val otherCall = entries.size > 1
             val agentBusy = app.agent.busy()
             val plan = AnswerRules.plan(
-                known = label != null,
+                known = contactName != null,
                 suspect = suspect || entry.spam,
                 emergency = emergency,
                 otherCall = otherCall,
