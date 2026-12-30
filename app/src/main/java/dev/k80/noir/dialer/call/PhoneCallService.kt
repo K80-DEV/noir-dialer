@@ -101,7 +101,7 @@ class PhoneCallService : InCallService() {
                 !it.silent
             ) {
                 val num = Calls.number(call.details)
-                app.notifier.missed(num, call.details.callerDisplayName.orEmpty().ifBlank { num })
+                app.notifier.missed(num, it.name?.takeIf { n -> n.isNotBlank() } ?: call.details.callerDisplayName.orEmpty().ifBlank { num })
             }
         }
         show()

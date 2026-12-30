@@ -82,7 +82,7 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
     val unreadTalks by loaded(0, change) { app.data.talks().count { !it.read } }
     val recentMissed = remember(recent) {
         val dayAgo = System.currentTimeMillis() - 86_400_000L
-        recent?.count { it.first.type == CallLog.Calls.MISSED_TYPE && it.first.at >= dayAgo } ?: 0
+        recent?.count { it.first.type == CallLog.Calls.MISSED_TYPE && it.first.agentEnding == null && it.first.at >= dayAgo } ?: 0
     }
     Scaffold(bottomBar = {
         NavigationBar {
@@ -303,7 +303,7 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
             matchKind && matchText
         }
         if (!grouped) base.map { Triple(it.first, it.second, 1) }
-        else base.groupBy { if (it.first.number.isNotEmpty()) it.first.number else "${it.first.id}" }
+        else base.groupBy { Numbers.clean(it.first.number).ifEmpty { "${it.first.id}" } }
             .values.map { group ->
                 val newest = group.first()
                 Triple(newest.first, newest.second, group.size)
