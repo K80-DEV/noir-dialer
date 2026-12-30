@@ -133,10 +133,29 @@ class PhoneData(context: Context, private val vault: Vault = Vault(), private va
             for (table in SAVED) {
                 val rows = all.optJSONArray(table) ?: continue
                 val columns = db.rawQuery("SELECT * FROM $table LIMIT 0", null).use { it.columnNames.filter { name -> name != "id" } }
+                val sealedCols = SEALED_COLS[table].orEmpty()
+                // Rows already in this database, as plaintext. Sealed columns are opened here so a
+                // backup row is still recognised: sealing the backup's plaintext again would use a
+                // fresh random IV and never equal the ciphertext stored when the row was saved.
+                val here = db.rawQuery("SELECT * FROM $table", null).use { c ->
+                    val names = c.columnNames
+                    val seen = mutableSetOf<List<String?>>()
+                    while (c.moveToNext()) {
+                        seen.add(columns.map { col ->
+                            val at = names.indexOf(col)
+                            when {
+                                c.isNull(at) -> null
+                                c.getType(at) == Cursor.FIELD_TYPE_INTEGER -> c.getLong(at).toString()
+                                col in sealedCols -> vault.openField(c.getString(at))
+                                else -> c.getString(at)
+                            }
+                        })
+                    }
+                    seen
+                }
                 for (at in 0 until rows.length()) {
                     val row = rows.getJSONObject(at)
                     // Names of columns come from this app, never from the file.
-                    val sealedCols = SEALED_COLS[table].orEmpty()
                     val values = columns.map { col ->
                         if (!row.has(col)) null
                         else {
@@ -144,8 +163,10 @@ class PhoneData(context: Context, private val vault: Vault = Vault(), private va
                             if (col in sealedCols) sealIfOn(raw) else raw
                         }
                     }
-                    val same = columns.indices.joinToString(" AND ") { if (values[it] == null) "${columns[it]} IS NULL" else "CAST(${columns[it]} AS TEXT)=?" }
-                    if (db.rawQuery("SELECT 1 FROM $table WHERE $same", values.filterNotNull().toTypedArray()).use { it.moveToFirst() }) continue
+                    // dump() stores plaintext for sealed columns, so the backup side is already
+                    // plaintext; integers arrive as JSON numbers and stringify like the DB side.
+                    val signature = columns.map { col -> if (row.has(col)) row.get(col).toString() else null }
+                    if (signature in here) continue
                     val made = ContentValues().apply { columns.forEachIndexed { index, name -> put(name, values[index]) } }
                     if (db.insertWithOnConflict(table, null, made, SQLiteDatabase.CONFLICT_IGNORE) >= 0) added++
                 }
