@@ -61,7 +61,7 @@ class Settings(context: Context) {
 
     companion object {
         /** What only means something on this phone and now, or what a file must not decide. */
-        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS, DEFAULT_SIM, SIM_ORDER)
+        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS, DEFAULT_SIM, SIM_ORDER, ENCRYPT_FIELDS, ENCRYPT_RECORDINGS, PQ_SFTP_KEX, PRIVACY_LOCK)
         const val HOME_ON = "home_on"
         const val HOME_ACT = "home_act"
         const val BLOCK_HIDDEN = "block_hidden"
@@ -82,6 +82,10 @@ class Settings(context: Context) {
         const val AGENT_QUIET_ON = "agent_quiet_on"
         const val AGENT_QUIET_FROM = "agent_quiet_from"
         const val AGENT_QUIET_UNTIL = "agent_quiet_until"
+        const val ENCRYPT_FIELDS = "encrypt_fields"
+        const val PQ_SFTP_KEX = "pq_sftp_kex"
+        const val PRIVACY_LOCK = "privacy_lock"
+        const val ENCRYPT_RECORDINGS = "encrypt_recordings"
         /** Services on the internet that may get what callers say. */
         const val AGENT_AGREED = "agent_agreed"
         /** How long a caller may pause before the agent answers, in milliseconds. */
@@ -106,6 +110,16 @@ class Settings(context: Context) {
         const val ASK_SIM = "ask_sim"
         const val DEFAULT_SIM = "default_sim"
         const val SIM_ORDER = "sim_order"
+        const val SIM_LABEL_PREFIX = "sim_label_"
+        const val SIM_RINGTONE_PREFIX = "sim_ringtone_"
+        const val SIM_COLOR_PREFIX = "sim_color_"
+        const val SYNC_GOOGLE_CONTACTS = "sync_google_contacts"
+        const val LAST_CONTACTS_SYNC = "last_contacts_sync"
+        const val HOLD_MUSIC_NAME = "hold_music_name"
+        const val HOLD_MUSIC_ON_HOLD = "hold_music_on_hold"
+        const val SPEED_DIAL_PREFIX = "speed_dial_"
+        const val DECLINE_REPLIES = "decline_replies"
+        const val SPAM_KEEP_DAYS = "spam_keep_days"
         const val UPLOAD_ANY_NET = "upload_any_net"
         const val CARRIER_VOICEMAIL = "carrier_voicemail"
         const val TRANSCRIBE = "transcribe"

@@ -63,9 +63,23 @@ fun ForwardingDialog(onDismiss: () -> Unit) {
         Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
     }
 
+    val ownNumbers = remember {
+        dev.k80.noir.dialer.PhoneApp.of(context).settings.list(dev.k80.noir.dialer.data.Settings.OWN_NUMBERS)
+            .map { dev.k80.noir.dialer.rules.Numbers.clean(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+    val matchesOwnNumber = remember(secondaryNumber, ownNumbers) {
+        val cleaned = dev.k80.noir.dialer.rules.Numbers.clean(secondaryNumber)
+        cleaned.isNotEmpty() && cleaned in ownNumbers
+    }
     fun openDialer(code: String) {
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", code, null)))
+            val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", code, null))
+            dev.k80.noir.dialer.call.Dialer(context).defaultAccount()?.handle?.let {
+                intent.putExtra(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it)
+            }
+            context.startActivity(intent)
         }
     }
 
@@ -159,6 +173,8 @@ fun ForwardingDialog(onDismiss: () -> Unit) {
                     onValueChange = { secondaryNumber = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.forwarding_secondary_number)) },
+                    isError = matchesOwnNumber,
+                    supportingText = if (matchesOwnNumber) ({ Text(stringResource(R.string.forwarding_loop_warning)) }) else null,
                     placeholder = { Text("+1 555 010 9999") },
                     singleLine = true,
                 )

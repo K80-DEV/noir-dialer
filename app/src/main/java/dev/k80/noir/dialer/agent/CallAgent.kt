@@ -163,7 +163,7 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
         if (job?.isActive == true) {
             if (holder != call.id) {
                 synchronized(queue) {
-                    if (queue.none { it.call.id == call.id }) queue.addLast(QueuedCall(call, role))
+                    if (queue.none { it.call.id == call.id }) { queue.addLast(QueuedCall(call, role)); runCatching { HoldMusic.start(app) } }
                     state.update { it.copy(queuedCount = queue.size) }
                 }
             }
@@ -201,6 +201,7 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
     }
 
     private fun drainNextQueued(): Pair<LiveCall, Role>? = synchronized(queue) {
+        if (queue.isEmpty()) runCatching { HoldMusic.stop() }
         while (queue.isNotEmpty()) {
             val candidate = queue.removeFirst()
             val live = now(candidate.call.id)
@@ -212,6 +213,14 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
     }
 
     /** Whether the agent could answer now. Checks helper and NOIR in parallel to cut cold-start latency. */
+    private fun hasValidatedNetwork(): Boolean {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     private suspend fun ready(): Ready = coroutineScope {
         fun no(text: Int, vararg what: Any): Nothing = throw NotReady(context.getString(text, *what))
         when (helper.trouble()) {
@@ -248,6 +257,10 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
     }
 
     private suspend fun talk(call: LiveCall, role: Role) {
+        if (!hasValidatedNetwork()) {
+            state.update { it.copy(phase = Phase.IDLE, problem = "No internet connection available for agent screening.") }
+            return
+        }
         val ready = ready()
         // The user may have answered or the caller given up while everything was prepared.
         val before = now(call.id) ?: return
@@ -311,7 +324,8 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
         asking = answer
         state.update { it.copy(phase = Phase.ASKING_USER, facts = facts) }
         app.notifier.agentAsks(call, listOf(facts.name, facts.company, facts.reason).filter { it.isNotBlank() }.joinToString(" · "))
-        ringer.start()
+        val accountKey = call.call.details?.accountHandle?.let { it.componentName.flattenToShortString() + "/" + it.id }
+        ringer.start(accountKey)
         return try {
             withTimeoutOrNull(25_000) { answer.await() } == true
         } finally {

@@ -82,4 +82,14 @@ class RulesTest {
         assertTrue(records(RecordSettings(RecordWhom.CHOSEN, always = listOf("5550100123"))))
         assertFalse(records(RecordSettings(RecordWhom.NOBODY, always = listOf("5550100123"))))
     }
+
+    @Test fun regexBlockMatchesPatternAndIgnoresInvalid() {
+        val now = java.time.LocalDateTime.of(2026, 1, 1, 12, 0)
+        val entry = BlockEntry("^\\+?1?800555\\d{4}$", Match.REGEX)
+        assertTrue(entry.fits("+18005551234", now))
+        assertTrue(entry.fits("800-555-9876", now))
+        assertFalse(entry.fits("2125551234", now))
+        val bad = BlockEntry("[invalid(", Match.REGEX)
+        assertFalse(bad.fits("2125551234", now))
+    }
 }

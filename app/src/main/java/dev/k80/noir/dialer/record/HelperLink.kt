@@ -29,5 +29,13 @@ class HelperLink(context: Context) : AppLink<IPhoneHelper>(context, listOf(PACKA
 
     companion object {
         const val PACKAGE = "dev.k80.noir.dialer.helper"
+
+        /** Returns (appVersionCode, helperVersionCode) if helper is installed with a different versionCode. */
+        fun versionMismatch(context: Context): Pair<Long, Long>? = runCatching {
+            val pm = context.packageManager
+            val appCode = pm.getPackageInfo(context.packageName, 0).longVersionCode
+            val helperCode = pm.getPackageInfo(PACKAGE, 0).longVersionCode
+            if (appCode != helperCode) appCode to helperCode else null
+        }.getOrNull()
     }
 }

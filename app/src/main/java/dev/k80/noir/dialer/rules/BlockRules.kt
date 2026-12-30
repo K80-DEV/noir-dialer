@@ -2,13 +2,24 @@ package dev.k80.noir.dialer.rules
 
 import java.time.LocalDateTime
 
-enum class Match { EXACT, RELAXED, STARTS }
+enum class Match { EXACT, RELAXED, STARTS, REGEX }
 
 data class BlockEntry(val number: String, val match: Match = Match.RELAXED, val schedule: Schedule? = null) {
     fun fits(caller: String, time: LocalDateTime): Boolean = (schedule?.covers(time) ?: true) && when (match) {
         Match.EXACT -> Numbers.exact(number, caller)
         Match.RELAXED -> Numbers.relaxed(number, caller)
         Match.STARTS -> Numbers.clean(number).let { it.length >= 2 && Numbers.clean(caller).startsWith(it) }
+        Match.REGEX -> matchesRegex(number, caller)
+    }
+
+    companion object {
+        fun matchesRegex(pattern: String, caller: String): Boolean {
+            if (pattern.isBlank() || caller.isBlank()) return false
+            return runCatching {
+                val regex = Regex(pattern)
+                regex.containsMatchIn(caller) || regex.containsMatchIn(Numbers.clean(caller))
+            }.getOrDefault(false)
+        }
     }
 }
 

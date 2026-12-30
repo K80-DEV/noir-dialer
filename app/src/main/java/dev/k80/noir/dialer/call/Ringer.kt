@@ -15,7 +15,7 @@ class Ringer(private val context: Context) {
     private val vibrator = context.getSystemService(Vibrator::class.java)
 
     @Synchronized
-    fun start() {
+    fun start(accountKey: String? = null) {
         stop()
         val audio = context.getSystemService(AudioManager::class.java)
         if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return
@@ -23,9 +23,16 @@ class Ringer(private val context: Context) {
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
         val made = MediaPlayer()
         player = made
+        val simTone = accountKey?.takeIf { it.isNotBlank() }?.let { key ->
+            val raw = dev.k80.noir.dialer.PhoneApp.of(context).settings.text(dev.k80.noir.dialer.data.Settings.SIM_RINGTONE_PREFIX + key)
+            raw.takeIf { it.isNotBlank() }?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+        }
+        val ringUri = simTone
+            ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         runCatching {
             made.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            made.setDataSource(context, RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            made.setDataSource(context, ringUri)
             made.isLooping = true
             made.prepare()
             audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let(made::setPreferredDevice)

@@ -26,7 +26,28 @@ class Vault(private val key: () -> SecretKey = ::phoneKey) {
         String(cipher.doFinal(bytes, 12, bytes.size - 12))
     }.getOrNull()
 
-    private companion object {
+    /** Idempotent field-level AES-256-GCM sealing for SQLite text columns. */
+    fun sealField(text: String): String =
+        if (text.isEmpty() || text.startsWith(PREFIX)) text else PREFIX + seal(text)
+
+    /** Reads both legacy plaintext and PREFIX-sealed values seamlessly. */
+    fun openField(value: String): String =
+        if (value.startsWith(PREFIX)) open(value.removePrefix(PREFIX)) ?: "" else value
+
+    @Synchronized
+    internal fun encryptBytes(data: ByteArray, offset: Int, len: Int): Pair<ByteArray, ByteArray> {
+        val cipher = Cipher.getInstance(WAY).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return cipher.iv to cipher.doFinal(data, offset, len)
+    }
+
+    @Synchronized
+    internal fun decryptBytes(iv: ByteArray, data: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(WAY).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv)) }
+        return cipher.doFinal(data)
+    }
+
+    companion object {
+        const val PREFIX = "enc1:"
         const val WAY = "AES/GCM/NoPadding"
         const val NAME = "noir dialer"
 

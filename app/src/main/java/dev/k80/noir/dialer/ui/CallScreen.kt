@@ -97,6 +97,10 @@ fun CallScreen(
             Text(call.name.ifEmpty { stringResource(R.string.hidden_number) }, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (call.number != call.name) Text(call.number, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val areaHint = remember(call.number) { dev.k80.noir.dialer.rules.AreaCodes.lookup(call.number) }
+                if (areaHint != null && call.name == call.number) {
+                    Text(areaHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (call.incoming) when {
                     call.genuine == false -> Text("⚠ " + stringResource(R.string.number_faked), color = MaterialTheme.colorScheme.error)
                     call.spam -> Text("⚠ " + stringResource(R.string.maybe_spam), color = MaterialTheme.colorScheme.error)
@@ -105,6 +109,32 @@ fun CallScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(status(call), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                 val callContext = LocalContext.current
+                LaunchedEffect(call.id, call.held) {
+                    val onHold = dev.k80.noir.dialer.PhoneApp.of(callContext).settings.on(dev.k80.noir.dialer.data.Settings.HOLD_MUSIC_ON_HOLD, true)
+                    if (call.held && onHold) dev.k80.noir.dialer.agent.HoldMusic.start(callContext)
+                    else dev.k80.noir.dialer.agent.HoldMusic.stop()
+                }
+                DisposableEffect(call.id) {
+                    onDispose { dev.k80.noir.dialer.agent.HoldMusic.stop() }
+                }
+                var proximityOff by remember(call.id) { mutableStateOf(false) }
+                val onEarpiece = call.state == Call.STATE_ACTIVE && outputs.current?.type == dev.k80.noir.dialer.call.OutputType.EARPIECE
+                val useProximity = onEarpiece && !proximityOff
+                if (onEarpiece) {
+                    AssistChip(
+                        onClick = { proximityOff = !proximityOff },
+                        label = { Text(stringResource(if (proximityOff) R.string.proximity_enable else R.string.proximity_disable)) },
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                DisposableEffect(call.id, useProximity) {
+                    val pm = callContext.getSystemService(android.os.PowerManager::class.java)
+                    val lock = if (useProximity && pm != null && pm.isWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                        pm.newWakeLock(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "noir:call_proximity")
+                            .apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
+                    } else null
+                    onDispose { if (lock != null && lock.isHeld) runCatching { lock.release() } }
+                }
                 val simLabel = remember(call.id, call.call.details?.accountHandle) {
                     Dialer(callContext).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = false)
                 }
@@ -240,10 +270,15 @@ private fun Waiting(call: LiveCall) = Card(Modifier.fillMaxWidth().padding(botto
 
 @Composable
 private fun Ringing(call: LiveCall) {
+    val context = LocalContext.current
     var texts by remember(call.id) { mutableStateOf(false) }
+    val defaults = listOf(stringResource(R.string.reply_late), stringResource(R.string.reply_text), stringResource(R.string.reply_way))
+    val replies = remember(defaults) {
+        dev.k80.noir.dialer.PhoneApp.of(context).settings.text(dev.k80.noir.dialer.data.Settings.DECLINE_REPLIES)
+            .lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { defaults }
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (texts) for (text in listOf(R.string.reply_late, R.string.reply_text, R.string.reply_way)) {
-            val words = stringResource(text)
+        if (texts) for (words in replies) {
             OutlinedButton({ Calls.decline(call, words) }, Modifier.fillMaxWidth()) { Text(words) }
         } else if (call.number.isNotEmpty()) TextButton({ texts = true }) { Text(stringResource(R.string.message)) }
         Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 16.dp), Arrangement.SpaceEvenly) {

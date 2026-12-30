@@ -19,7 +19,7 @@ import dev.k80.noir.dialer.rules.Numbers
 class Dialer(private val context: Context) {
     private companion object { val SECRET = Regex("\\*#\\*#(.+)#\\*#\\*") }
 
-    data class Account(val key: String, val name: String, val handle: PhoneAccountHandle)
+    data class Account(val key: String, val name: String, val handle: PhoneAccountHandle, val color: Long? = null)
 
     private val telecom = context.getSystemService(TelecomManager::class.java)
     private fun may(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -28,10 +28,17 @@ class Dialer(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun accounts(): List<Account> {
         if (!may(Manifest.permission.READ_PHONE_STATE)) return emptyList()
+        val settings = PhoneApp.of(context).settings
         val raw = runCatching {
-            telecom.callCapablePhoneAccounts.map { Account(it.componentName.flattenToShortString() + "/" + it.id, telecom.getPhoneAccount(it)?.label?.toString().orEmpty(), it) }
+            telecom.callCapablePhoneAccounts.map {
+                val key = it.componentName.flattenToShortString() + "/" + it.id
+                val custom = settings.text(Settings.SIM_LABEL_PREFIX + key).trim()
+                val label = custom.ifEmpty { telecom.getPhoneAccount(it)?.label?.toString().orEmpty() }
+                val color = settings.text(Settings.SIM_COLOR_PREFIX + key).toLongOrNull()
+                Account(key, label, it, color)
+            }
         }.getOrDefault(emptyList())
-        val order = PhoneApp.of(context).settings.orderedList(Settings.SIM_ORDER)
+        val order = settings.orderedList(Settings.SIM_ORDER)
         if (order.isEmpty()) return raw
         val rank = order.withIndex().associate { (idx, key) -> key to idx }
         return raw.sortedBy { rank[it.key] ?: Int.MAX_VALUE }

@@ -35,4 +35,14 @@
     <string name="recovery_channel">Helper recovery</string>
     <string name="recovery_title">Shevery or Shizuku is unreachable</string>
     <string name="recovery_text">Tap to open Shevery or Shizuku. The agent cannot answer calls until it is running (BackupEar only covers recording).</string>
+    <string name="test_audio_only">Audio only</string>
+    <string name="quick_check">Quick check (no call)</string>
+    <string name="quick_check_ok">Access OK — ready for a test call.</string>
+    <string name="step_progress">Step %1$d / %2$d</string>
+    <string name="step_countdown">Step %1$d / %2$d · %3$ds left</string>
+    <string name="verdict_echo_ok">Echo isolation: OK (own voice %1$d)</string>
+    <string name="verdict_echo_high">Echo isolation: high own-voice level (%1$d)</string>
+    <string name="verdict_echo_unknown">Echo isolation: not measured</string>
+    <string name="verdict_answer_ok">Other side heard (level %1$d)</string>
+    <string name="verdict_answer_silent">Other side looked silent (level %1$d)</string>
 </resources>

@@ -52,6 +52,24 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                 if (multiSim && onPickSim != null) {
                     OutlinedButton({ onPickSim(number); close() }) { Text(stringResource(R.string.call_with_sim)) }
                 }
+                if (multiSim) {
+                    val simAccounts = remember { dev.k80.noir.dialer.call.Dialer(context).accounts() }
+                    var pinMenu by remember { mutableStateOf(false) }
+                    androidx.compose.foundation.layout.Box {
+                        OutlinedButton(onClick = { pinMenu = true }) { Text(stringResource(R.string.always_use_sim)) }
+                        DropdownMenu(pinMenu, { pinMenu = false }) {
+                            for (sim in simAccounts) {
+                                DropdownMenuItem(
+                                    text = { Text(sim.name.ifEmpty { sim.handle.id }) },
+                                    onClick = {
+                                        pinMenu = false
+                                        work { app.data.plan(dev.k80.noir.dialer.rules.DialPlan(dev.k80.noir.dialer.rules.Numbers.clean(number), dev.k80.noir.dialer.rules.Match.EXACT, sim.key)) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }) { Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock)) }
                 OutlinedButton({
                     val today = LocalDate.now()

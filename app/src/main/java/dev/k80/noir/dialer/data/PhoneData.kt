@@ -48,7 +48,8 @@ data class Upload(val recording: Long, val target: Long, val state: Int = WAITIN
 data class Talk(val id: Long, val number: String, val name: String, val at: Long, val role: Role, val ending: Ending, val facts: Facts, val text: String, val file: String, val read: Boolean = false)
 
 /** Everything the app keeps for itself. The call log and the contacts stay with Android. */
-class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 1) {
+class PhoneData(context: Context, private val vault: Vault = Vault(), private val shouldEncrypt: () -> Boolean = { true }) : SQLiteOpenHelper(context, "phone.db", null, 1) {
+    private fun sealIfOn(text: String) = if (shouldEncrypt()) vault.sealField(text) else text
     private val changes = MutableStateFlow(0)
 
     /** Goes up with every change, so that open pages read again. */
@@ -104,9 +105,23 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
 
     /** The tables of a backup. Places for copies are missing: their passwords only open on this phone. */
     fun dump(): JSONObject = JSONObject().apply {
-        for (table in SAVED) put(table, JSONArray(list("SELECT * FROM $table") {
-            JSONObject().also { row -> for (at in 0 until columnCount) if (getColumnName(at) != "id" && !isNull(at)) row.put(getColumnName(at), if (getType(at) == Cursor.FIELD_TYPE_INTEGER) getLong(at) else getString(at)) }
-        }))
+        for (table in SAVED) {
+            val sealedCols = SEALED_COLS[table].orEmpty()
+            put(table, JSONArray(list("SELECT * FROM $table") {
+                JSONObject().also { row ->
+                    for (at in 0 until columnCount) {
+                        val col = getColumnName(at)
+                        if (col != "id" && !isNull(at)) {
+                            if (getType(at) == Cursor.FIELD_TYPE_INTEGER) row.put(col, getLong(at))
+                            else {
+                                val raw = getString(at)
+                                row.put(col, if (col in sealedCols) vault.openField(raw) else raw)
+                            }
+                        }
+                    }
+                }
+            }))
+        }
     }
 
     /** Adds rows that are not here yet. Answers how many. */
@@ -121,7 +136,14 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
                 for (at in 0 until rows.length()) {
                     val row = rows.getJSONObject(at)
                     // Names of columns come from this app, never from the file.
-                    val values = columns.map { if (row.has(it)) row.get(it).toString() else null }
+                    val sealedCols = SEALED_COLS[table].orEmpty()
+                    val values = columns.map { col ->
+                        if (!row.has(col)) null
+                        else {
+                            val raw = row.get(col).toString()
+                            if (col in sealedCols) sealIfOn(raw) else raw
+                        }
+                    }
                     val same = columns.indices.joinToString(" AND ") { if (values[it] == null) "${columns[it]} IS NULL" else "CAST(${columns[it]} AS TEXT)=?" }
                     if (db.rawQuery("SELECT 1 FROM $table WHERE $same", values.filterNotNull().toTypedArray()).use { it.moveToFirst() }) continue
                     val made = ContentValues().apply { columns.forEachIndexed { index, name -> put(name, values[index]) } }
@@ -137,13 +159,13 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
     }
 
     fun recordings(): List<Recording> = list("SELECT id,file,number,name,incoming,started,millis,app,note,transcript,starred FROM recordings ORDER BY started DESC") {
-        Recording(getLong(0), getString(1), getString(2), getString(3), getInt(4) != 0, getLong(5), getLong(6), getString(7), getString(8), getString(9), getInt(10) != 0)
+        Recording(getLong(0), getString(1), getString(2), getString(3), getInt(4) != 0, getLong(5), getLong(6), getString(7), vault.openField(getString(8)), vault.openField(getString(9)), getInt(10) != 0)
     }
 
     fun save(recording: Recording): Long = put(
         "recordings", "id" to recording.id.takeIf { it > 0 }, "file" to recording.file, "number" to recording.number, "name" to recording.name,
         "incoming" to recording.incoming, "started" to recording.started, "millis" to recording.millis, "app" to recording.app,
-        "note" to recording.note, "transcript" to recording.transcript, "starred" to recording.starred,
+        "note" to sealIfOn(recording.note), "transcript" to sealIfOn(recording.transcript), "starred" to recording.starred,
     )
 
     fun removeRecording(id: Long) { remove("uploads", "recording=?", "$id"); remove("recordings", "id=?", "$id") }
@@ -191,13 +213,13 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
     fun plan(plan: DialPlan, id: Long = 0): Long = put("plans", "id" to id.takeIf { it > 0 }, "number" to plan.number, "kind" to plan.match.name, "account" to plan.account)
     fun removePlan(id: Long) = remove("plans", "id=?", "$id")
 
-    fun notes(): List<Note> = list("SELECT id,number,text,at FROM notes ORDER BY at DESC") { Note(getLong(0), getString(1), getString(2), getLong(3)) }
+    fun notes(): List<Note> = list("SELECT id,number,text,at FROM notes ORDER BY at DESC") { Note(getLong(0), getString(1), vault.openField(getString(2)), getLong(3)) }
     fun notes(number: String) = notes().filter { Numbers.relaxed(it.number, number) }
-    fun save(note: Note): Long = put("notes", "id" to note.id.takeIf { it > 0 }, "number" to note.number, "text" to note.text, "at" to note.at)
+    fun save(note: Note): Long = put("notes", "id" to note.id.takeIf { it > 0 }, "number" to note.number, "text" to sealIfOn(note.text), "at" to note.at)
     fun removeNote(id: Long) = remove("notes", "id=?", "$id")
 
-    fun reminders(): List<Reminder> = list("SELECT id,number,text,at FROM reminders ORDER BY at") { Reminder(getLong(0), getString(1), getString(2), getLong(3)) }
-    fun save(reminder: Reminder): Long = put("reminders", "id" to reminder.id.takeIf { it > 0 }, "number" to reminder.number, "text" to reminder.text, "at" to reminder.at)
+    fun reminders(): List<Reminder> = list("SELECT id,number,text,at FROM reminders ORDER BY at") { Reminder(getLong(0), getString(1), vault.openField(getString(2)), getLong(3)) }
+    fun save(reminder: Reminder): Long = put("reminders", "id" to reminder.id.takeIf { it > 0 }, "number" to reminder.number, "text" to sealIfOn(reminder.text), "at" to reminder.at)
     fun removeReminder(id: Long) = remove("reminders", "id=?", "$id")
 
     fun appCalls(): List<AppCall> = list("SELECT id,app,name,incoming,at,seconds FROM appcalls ORDER BY at DESC LIMIT 500") { AppCall(getLong(0), getString(1), getString(2), getInt(3) != 0, getLong(4), getLong(5)) }
@@ -208,15 +230,24 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
 
     fun talks(): List<Talk> = list("SELECT id,number,name,at,role,ending,caller,company,reason,asks,message,text,file,read FROM talks ORDER BY at DESC") {
         Talk(getLong(0), getString(1), getString(2), getLong(3), Role.entries.firstOrNull { it.name == getString(4) } ?: Role.SCREEN, Ending.entries.firstOrNull { it.name == getString(5) } ?: Ending.MESSAGE,
-            Facts(getString(6), getString(7), getString(8), getString(9), getString(10)), getString(11), getString(12), getInt(13) != 0)
+            Facts(getString(6), getString(7), vault.openField(getString(8)), vault.openField(getString(9)), vault.openField(getString(10))), vault.openField(getString(11)), getString(12), getInt(13) != 0)
     }
 
     fun save(talk: Talk): Long = put(
         "talks", "id" to talk.id.takeIf { it > 0 }, "number" to talk.number, "name" to talk.name, "at" to talk.at, "role" to talk.role.name, "ending" to talk.ending.name,
-        "caller" to talk.facts.name, "company" to talk.facts.company, "reason" to talk.facts.reason, "asks" to talk.facts.asksFor, "message" to talk.facts.message, "text" to talk.text, "file" to talk.file, "read" to talk.read,
+        "caller" to talk.facts.name, "company" to talk.facts.company, "reason" to sealIfOn(talk.facts.reason), "asks" to sealIfOn(talk.facts.asksFor), "message" to sealIfOn(talk.facts.message), "text" to sealIfOn(talk.text), "file" to talk.file, "read" to talk.read,
     )
 
     fun removeTalk(id: Long) = remove("talks", "id=?", "$id")
+
+    /** Deletes SPAM/SILENT agent talk logs older than [days]. Returns number removed. */
+    fun pruneSpamTalks(days: Int): Int {
+        if (days <= 0) return 0
+        val cutoff = System.currentTimeMillis() - days.toLong() * 86_400_000L
+        val removed = writableDatabase.delete("talks", "(ending='SPAM' OR ending='SILENT') AND at < ?", arrayOf(cutoff.toString()))
+        if (removed > 0) changed()
+        return removed
+    }
 
     fun trusted(): List<Trust> = list("SELECT number,topics,code,text,proof FROM trust") {
         Trust(getString(0), getString(1).split(',').mapNotNull { name -> Topic.entries.firstOrNull { it.name == name } }.toSet(), getString(2), getString(3), Proof.entries.firstOrNull { it.name == getString(4) } ?: Proof.EITHER)
@@ -231,7 +262,56 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
         if (name.isBlank()) remove("tags", "number=?", Numbers.clean(number)) else put("tags", "number" to Numbers.clean(number), "name" to name.trim())
     }
 
-    private companion object { val SAVED = listOf("recordings", "blocks", "allowed", "plans", "notes", "reminders", "appcalls", "talks", "trust", "tags") }
+    /** Encrypts any legacy plaintext sensitive columns in-place using AES-256-GCM. Safe to run on every startup. */
+    fun migrateSealedFields(): Int {
+        val db = writableDatabase
+        var updated = 0
+        db.beginTransaction()
+        try {
+            fun sealTable(table: String, cols: List<String>) {
+                val sql = "SELECT id,${cols.joinToString(",")} FROM $table"
+                val pending = mutableListOf<Pair<Long, android.content.ContentValues>>()
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val values = android.content.ContentValues()
+                        var changed = false
+                        cols.forEachIndexed { idx, col ->
+                            val raw = c.getString(idx + 1).orEmpty()
+                            if (raw.isNotEmpty() && !raw.startsWith(Vault.PREFIX)) {
+                                values.put(col, vault.sealField(raw))
+                                changed = true
+                            }
+                        }
+                        if (changed) pending.add(id to values)
+                    }
+                }
+                for ((id, values) in pending) {
+                    db.update(table, values, "id=?", arrayOf(id.toString()))
+                    updated++
+                }
+            }
+            sealTable("recordings", listOf("note", "transcript"))
+            sealTable("notes", listOf("text"))
+            sealTable("reminders", listOf("text"))
+            sealTable("talks", listOf("reason", "asks", "message", "text"))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (updated > 0) changed()
+        return updated
+    }
+
+    private companion object {
+        val SAVED = listOf("recordings", "blocks", "allowed", "plans", "notes", "reminders", "appcalls", "talks", "trust", "tags")
+        val SEALED_COLS = mapOf(
+            "recordings" to setOf("note", "transcript"),
+            "notes" to setOf("text"),
+            "reminders" to setOf("text"),
+            "talks" to setOf("reason", "asks", "message", "text"),
+        )
+    }
 
     private fun match(name: String) = Match.entries.firstOrNull { it.name == name } ?: Match.EXACT
 }

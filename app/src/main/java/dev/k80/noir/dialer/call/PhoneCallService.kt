@@ -94,6 +94,13 @@ class PhoneCallService : InCallService() {
             if (Calls.rest.value?.first == it.id) Calls.rest.value = null
             Redial(this).ended(call.details, call.details.callDirection == Call.Details.DIRECTION_INCOMING, it.emergency)
             app.notifier.gone(it.id)
+            if (call.details.callDirection == Call.Details.DIRECTION_INCOMING &&
+                call.details.disconnectCause?.code == android.telecom.DisconnectCause.MISSED &&
+                !it.silent
+            ) {
+                val num = Calls.number(call.details)
+                app.notifier.missed(num, call.details.callerDisplayName.orEmpty().ifBlank { num })
+            }
         }
         show()
     }

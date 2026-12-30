@@ -34,7 +34,8 @@ class Recordings(private val context: Context) {
     }
 
     fun share(recording: Recording): Intent {
-        val place = FileProvider.getUriForFile(context, context.packageName + ".files", file(recording))
+        val readable = dev.k80.noir.dialer.data.AudioVault.openForUse(context, file(recording), app.vault)
+        val place = FileProvider.getUriForFile(context, context.packageName + ".files", readable)
         return Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if (recording.file.endsWith(".wav")) "audio/wav" else "audio/mp4")
             .putExtra(Intent.EXTRA_STREAM, place).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
     }

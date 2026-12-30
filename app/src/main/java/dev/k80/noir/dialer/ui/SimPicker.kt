@@ -69,10 +69,17 @@ fun SimPickerDialog(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val customColor = sim.color?.let { androidx.compose.ui.graphics.Color(it.toULong() or 0xFF000000uL) }
+                            val badgeBg = when {
+                                customColor != null -> customColor
+                                selected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                            val badgeFg = if (customColor != null || selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                             Surface(
                                 shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = badgeBg,
+                                contentColor = badgeFg,
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {

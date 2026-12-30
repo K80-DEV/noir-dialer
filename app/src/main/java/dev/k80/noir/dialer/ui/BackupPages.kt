@@ -43,6 +43,11 @@ private fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bod
 
 @Composable
 internal fun BackupPart(app: PhoneApp) {
+    PrivacyGate(app, stringResource(R.string.backup)) { BackupPartBody(app) }
+}
+
+@Composable
+private fun BackupPartBody(app: PhoneApp) {
     val context = LocalContext.current
     val words = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -53,6 +58,7 @@ internal fun BackupPart(app: PhoneApp) {
     var result by remember { mutableStateOf("") }
     var good by remember { mutableStateOf(false) }
     var contacts by remember { mutableStateOf<File?>(null) }
+    var warnPlain by remember { mutableStateOf(false) }
 
     fun run(work: () -> String) {
         busy = true; result = ""
@@ -69,6 +75,12 @@ internal fun BackupPart(app: PhoneApp) {
             words.getString(R.string.backup_done)
         }
     }
+    val savePlain = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { place ->
+        if (place != null) run {
+            Backup(context).writeUnencrypted(context.contentResolver.openOutputStream(place, "wt") ?: throw IOException("?"), sounds)
+            words.getString(R.string.backup_done_plain)
+        }
+    }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { place ->
         if (place != null) run {
             val count = Backup(context).read(context.contentResolver.openInputStream(place) ?: throw IOException("?"), password.toCharArray())
@@ -77,6 +89,37 @@ internal fun BackupPart(app: PhoneApp) {
             words.getString(R.string.restore_done, count.entries, count.calls, count.recordings)
         }
     }
+    var encryptFields by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.ENCRYPT_FIELDS, true)) }
+    var pqSftp by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.PQ_SFTP_KEX, true)) }
+    Row(R.string.encrypt_fields_on, encryptFields) { on ->
+        encryptFields = on
+        app.settings.set(dev.k80.noir.dialer.data.Settings.ENCRYPT_FIELDS, on)
+        if (on) scope.launch(Dispatchers.IO) { runCatching { app.data.migrateSealedFields() } }
+    }
+    Hint(stringResource(R.string.encrypt_fields_help))
+    var encryptRecordings by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.ENCRYPT_RECORDINGS, false)) }
+    Row(R.string.encrypt_recordings_on, encryptRecordings) { on ->
+        encryptRecordings = on
+        app.settings.set(dev.k80.noir.dialer.data.Settings.ENCRYPT_RECORDINGS, on)
+        run {
+            val count = if (on) dev.k80.noir.dialer.data.AudioVault.migrateFolder(app.recorder.folder, app.vault)
+            else dev.k80.noir.dialer.data.AudioVault.decryptFolder(app.recorder.folder, app.vault)
+            words.getString(if (on) R.string.encrypt_recordings_done else R.string.decrypt_recordings_done, count)
+        }
+    }
+    Hint(stringResource(R.string.encrypt_recordings_help))
+    Row(R.string.pq_sftp_on, pqSftp) { on ->
+        pqSftp = on
+        app.settings.set(dev.k80.noir.dialer.data.Settings.PQ_SFTP_KEX, on)
+        dev.k80.noir.dialer.send.Sftp.preferPqKex = on
+    }
+    Hint(stringResource(R.string.pq_sftp_help))
+    var privacyLock by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.PRIVACY_LOCK, false)) }
+    Row(R.string.privacy_lock_on, privacyLock) { on ->
+        privacyLock = on
+        app.settings.set(dev.k80.noir.dialer.data.Settings.PRIVACY_LOCK, on)
+    }
+    Hint(stringResource(R.string.privacy_lock_help))
     Hint(stringResource(R.string.backup_text))
     for (second in listOf(false, true)) OutlinedTextField(if (second) again else password, { if (second) again = it else password = it }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(stringResource(if (second) R.string.password_again else R.string.field_password)) }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
@@ -84,6 +127,21 @@ internal fun BackupPart(app: PhoneApp) {
     Row(R.string.backup_sounds, sounds) { sounds = it }
     Button({ save.launch("NOIR-Dialer-${LocalDate.now()}.noirdialer") }, enabled = !busy && password.length >= 8 && password == again) { Text(stringResource(R.string.backup_save)) }
     OutlinedButton({ load.launch(arrayOf("*/*")) }, enabled = !busy && password.isNotEmpty()) { Text(stringResource(R.string.backup_load)) }
+    androidx.compose.material3.TextButton(onClick = { warnPlain = true }, enabled = !busy) { Text(stringResource(R.string.backup_save_plain)) }
+    if (warnPlain) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { warnPlain = false },
+        title = { Text(stringResource(R.string.backup_plain_title)) },
+        text = { Text(stringResource(R.string.backup_plain_warning)) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                warnPlain = false
+                savePlain.launch("NOIR-Dialer-${LocalDate.now()}-UNENCRYPTED.zip")
+            }) { Text(stringResource(R.string.backup_plain_confirm)) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { warnPlain = false }) { Text(stringResource(R.string.cancel)) }
+        },
+    )
     if (busy) Text(stringResource(R.string.please_wait))
     if (result.isNotEmpty()) Text(result, color = if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     // Android's own contacts app asks where they shall go.

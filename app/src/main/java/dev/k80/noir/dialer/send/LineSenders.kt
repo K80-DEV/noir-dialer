@@ -174,6 +174,10 @@ class Mail(private val tls: SSLSocketFactory = usualTls, private val now: () -> 
 
 /** The key of the server is remembered at the first time. If it is another one later, nothing is sent. */
 class Sftp : Sender {
+    companion object {
+        @Volatile var preferPqKex: Boolean = true
+    }
+
     override fun send(target: Target, parcel: Parcel): Map<String, String> {
         val host = Addresses.host(target[Field.ADDRESS], 22)
         val known = Known(target.values[Target.HOST_KEY].orEmpty())
@@ -183,6 +187,14 @@ class Sftp : Sender {
             session.setPassword(target[Field.PASSWORD])
             session.setConfig("StrictHostKeyChecking", "yes")
             session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+            if (preferPqKex) {
+                val existingKex = session.getConfig("kex").orEmpty()
+                    .split(',').filter { it.isNotBlank() }
+                val pqFirst = (listOf("mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com") + existingKex)
+                    .distinct()
+                    .joinToString(",")
+                session.setConfig("kex", pqFirst)
+            }
             session.timeout = 60_000
             session.connect(20_000)
             val channel = session.openChannel("sftp") as ChannelSftp

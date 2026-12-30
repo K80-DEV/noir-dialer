@@ -18,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -72,14 +74,61 @@ class HelperActivity : ComponentActivity() {
                 HorizontalDivider()
                 Text(stringResource(R.string.test_title), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.test_text))
-                Button({
-                    running = true; report = ""; heard = ""
-                    scope.launch {
-                        report = withContext(Dispatchers.IO) { runCatching { SoundTest(this@HelperActivity, access).run { step = it } }.getOrElse { "test=${it.message}" } }
-                        step = null; running = false
+                val haptic = LocalHapticFeedback.current
+                var quickReport by remember { mutableStateOf("") }
+                var secondsLeft by remember { mutableIntStateOf(0) }
+                var runAudioOnly by remember { mutableStateOf(false) }
+                LaunchedEffect(step) {
+                    val active = step
+                    if (active != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        secondsLeft = active.seconds
+                        while (secondsLeft > 0) {
+                            delay(1_000)
+                            secondsLeft--
+                        }
+                    } else {
+                        secondsLeft = 0
                     }
-                }, enabled = state == 0 && !running) { Text(stringResource(R.string.start)) }
-                step?.let { Text(stringResource(it.text), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({
+                        running = true; runAudioOnly = false; report = ""; heard = ""; quickReport = ""
+                        scope.launch {
+                            report = withContext(Dispatchers.IO) { runCatching { SoundTest(this@HelperActivity, access).run({ step = it }, audioOnly = false) }.getOrElse { "test=${it.message}" } }
+                            step = null; running = false
+                        }
+                    }, enabled = state == 0 && !running) { Text(stringResource(R.string.start)) }
+                    OutlinedButton({
+                        running = true; runAudioOnly = true; report = ""; heard = ""; quickReport = ""
+                        scope.launch {
+                            report = withContext(Dispatchers.IO) { runCatching { SoundTest(this@HelperActivity, access).run({ step = it }, audioOnly = true) }.getOrElse { "test=${it.message}" } }
+                            step = null; running = false
+                        }
+                    }, enabled = state == 0 && !running) { Text(stringResource(R.string.test_audio_only)) }
+                }
+                OutlinedButton({
+                    running = true; quickReport = ""
+                    scope.launch {
+                        quickReport = withContext(Dispatchers.IO) { runCatching { SoundTest(this@HelperActivity, access).quickCheck() }.getOrElse { "access=no\nerror=${it.message}" } }
+                        running = false
+                    }
+                }, enabled = !running) { Text(stringResource(R.string.quick_check)) }
+                if (quickReport.isNotEmpty()) {
+                    val ok = quickReport.lineSequence().any { it == "access=ok" }
+                    Text(
+                        stringResource(if (ok) R.string.quick_check_ok else R.string.no_access),
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                    SelectionContainer { Text(quickReport, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                }
+                step?.let { current ->
+                    val steps = if (runAudioOnly) listOf(SoundTest.Step.SPEAK, SoundTest.Step.ANSWER, SoundTest.Step.REPEAT) else SoundTest.Step.entries
+                    val index = steps.indexOf(current).takeIf { it >= 0 }?.plus(1) ?: 1
+                    val label = if (secondsLeft > 0) stringResource(R.string.step_countdown, index, steps.size, secondsLeft) else stringResource(R.string.step_progress, index, steps.size)
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(current.text), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                }
                 if (report.isNotEmpty()) Result(report, heard) { heard = it }
             }
         }
@@ -90,12 +139,25 @@ class HelperActivity : ComponentActivity() {
         fun has(line: String) = report.lineSequence().any { it.startsWith(line) }
         if (has("call=no")) return Text(stringResource(R.string.no_call), color = MaterialTheme.colorScheme.error)
         if (has("access=no")) return Text(stringResource(R.string.no_access), color = MaterialTheme.colorScheme.error)
-        if (!has("recording=not")) Text(stringResource(when {
+        if (!has("recording=not") && !has("recording=skipped")) Text(stringResource(when {
             has("recording=BOTH") -> R.string.result_both
             has("recording=ONLY_YOU") -> R.string.result_you
             has("recording=ONLY_OTHER") -> R.string.result_other
             else -> R.string.result_none
         }))
+        val ownVoice = report.lineSequence().firstOrNull { it.startsWith("own voice=") }?.removePrefix("own voice=")?.toIntOrNull()
+        val answerLevel = report.lineSequence().firstOrNull { it.startsWith("answer=") }?.removePrefix("answer=")?.toIntOrNull()
+        if (has("speaking=sent")) {
+            val echoLabel = when {
+                ownVoice == null -> stringResource(R.string.verdict_echo_unknown)
+                ownVoice < 150 -> stringResource(R.string.verdict_echo_ok, ownVoice)
+                else -> stringResource(R.string.verdict_echo_high, ownVoice)
+            }
+            Text(echoLabel, color = if (ownVoice != null && ownVoice >= 150) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            if (answerLevel != null) {
+                Text(stringResource(if (answerLevel > 0) R.string.verdict_answer_ok else R.string.verdict_answer_silent, answerLevel))
+            }
+        }
         if (has("speaking=sent")) {
             Text(stringResource(R.string.heard_question), style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -29,6 +29,11 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun RecordingsPage(app: PhoneApp, change: Int) {
+    PrivacyGate(app, stringResource(R.string.recordings)) { RecordingsPageBody(app, change) }
+}
+
+@Composable
+private fun RecordingsPageBody(app: PhoneApp, change: Int) {
     val context = LocalContext.current
     val actions = remember { Recordings(context) }
     val scope = rememberCoroutineScope()
@@ -101,7 +106,9 @@ internal fun Player(path: String) {
     var playing by remember(path) { mutableStateOf(false) }
     var at by remember(path) { mutableFloatStateOf(0f) }
     var fast by remember(path) { mutableStateOf(false) }
-    val player = remember(path) { MediaPlayer().takeIf { made -> runCatching { made.setDataSource(path); made.prepare() }.onFailure { made.release() }.isSuccess } }
+    val context = LocalContext.current
+    val readablePath = remember(path) { runCatching { dev.k80.noir.dialer.data.AudioVault.openForUse(context, java.io.File(path), dev.k80.noir.dialer.PhoneApp.of(context).vault).path }.getOrDefault(path) }
+    val player = remember(readablePath) { MediaPlayer().takeIf { made -> runCatching { made.setDataSource(readablePath); made.prepare() }.onFailure { made.release() }.isSuccess } }
     DisposableEffect(path) {
         player?.setOnCompletionListener { playing = false; at = 0f }
         onDispose { player?.release() }

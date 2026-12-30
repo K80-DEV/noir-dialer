@@ -22,7 +22,7 @@ import dev.k80.noir.dialer.voicemail.CarrierVoicemail
 import kotlin.concurrent.thread
 
 class PhoneApp : Application() {
-    val data by lazy { PhoneData(this) }
+    val data by lazy { PhoneData(this, vault) { settings.on(Settings.ENCRYPT_FIELDS, true) } }
     val settings by lazy { Settings(this) }
     val people by lazy { People(this, data) }
     val recent by lazy { dev.k80.noir.dialer.data.Recent({ dev.k80.noir.dialer.data.CallLogs(this).all(data) }, people::label) }
@@ -41,11 +41,17 @@ class PhoneApp : Application() {
         super.onCreate()
         // The process of SIP only talks to its services.
         if (getProcessName() != packageName) return
+        dev.k80.noir.dialer.data.CrashLog.install(this)
         // Android may drop alarms and the app may not run for days, so both are looked after at every start.
         thread(name = "start") {
             runCatching { Reminders(this).plan() }
             runCatching { spam.plan() }
             runCatching { lines() }
+            dev.k80.noir.dialer.send.Sftp.preferPqKex = settings.on(Settings.PQ_SFTP_KEX, true)
+            if (settings.on(Settings.ENCRYPT_FIELDS, true)) runCatching { data.migrateSealedFields() }
+            if (settings.on(Settings.ENCRYPT_RECORDINGS, false)) runCatching { dev.k80.noir.dialer.data.AudioVault.migrateFolder(recorder.folder, vault) }
+            runCatching { dev.k80.noir.dialer.data.AudioVault.cleanCache(this) }
+            runCatching { data.pruneSpamTalks(settings.text(Settings.SPAM_KEEP_DAYS, "30").toIntOrNull() ?: 30) }
             runCatching { Recordings(this).tidy() }
         }
     }

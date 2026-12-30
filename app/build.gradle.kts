@@ -12,8 +12,8 @@ android {
         applicationId = "dev.k80.noir.dialer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.5.8.1"
+        versionCode = 10
+        versionName = "0.6.0"
     }
     // Only phones with 64 bits, as with NOIR. Every other kind would add another 35 MB.
     defaultConfig.ndk.abiFilters += "arm64-v8a"
@@ -44,7 +44,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
-    implementation("com.github.mwiede:jsch:0.2.23")
+    implementation("com.github.mwiede:jsch:2.28.9")
     implementation("org.linphone:linphone-sdk-android:5.5.53")
     implementation(project(":link"))
     testImplementation("junit:junit:4.13.2")

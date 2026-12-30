@@ -19,7 +19,7 @@ class UpdateCheckJob : JobService() {
         work = CoroutineScope(Dispatchers.Main).launch {
             var retry = false
             try {
-                val release = withContext(Dispatchers.IO) { DialerUpdates.check() }
+                val release = withContext(Dispatchers.IO) { DialerUpdates.check(DialerUpdates.includePrereleases(this@UpdateCheckJob)) }
                 if (release != null && DialerUpdates.enabled(this@UpdateCheckJob)) {
                     notifyUpdate(release.tag)
                 } else if (release == null) {

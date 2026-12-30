@@ -26,7 +26,16 @@ class Backup(private val context: Context) {
     private val app = PhoneApp.of(context)
 
     fun write(target: OutputStream, password: CharArray, sounds: Boolean, rounds: Int? = null) {
-        ZipOutputStream(if (rounds == null) Sealed.write(target, password) else Sealed.write(target, password, rounds)).use { zip ->
+        writeZip(if (rounds == null) Sealed.write(target, password) else Sealed.write(target, password, rounds), sounds)
+    }
+
+    /** Writes a plain, unencrypted ZIP backup (for portability when you explicitly accept the risk). */
+    fun writeUnencrypted(target: OutputStream, sounds: Boolean) {
+        writeZip(target, sounds)
+    }
+
+    private fun writeZip(stream: OutputStream, sounds: Boolean) {
+        ZipOutputStream(stream).use { zip ->
             // Sound does not get any smaller. Trying it only costs battery.
             zip.setLevel(1)
             fun put(name: String, text: String) { zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry() }
@@ -37,7 +46,7 @@ class Backup(private val context: Context) {
             contacts { zip.putNextEntry(ZipEntry("contacts.vcf")); it.copyTo(zip); zip.closeEntry() }
             if (sounds) for (file in app.recorder.folder.listFiles().orEmpty().filter { it.isFile }) {
                 zip.putNextEntry(ZipEntry("sounds/" + file.name))
-                file.inputStream().use { it.copyTo(zip) }
+                dev.k80.noir.dialer.data.AudioVault.decryptToStream(file, zip, app.vault)
                 zip.closeEntry()
             }
         }
@@ -88,7 +97,7 @@ class Backup(private val context: Context) {
                         if (file.name.isEmpty() || file.name.startsWith(".") || file.exists()) continue
                         val part = File(folder, file.name + ".part")
                         try { part.outputStream().use { zip.copyTo(it) } } catch (wrong: IOException) { part.delete(); throw wrong }
-                        if (part.renameTo(file)) count = count.copy(recordings = count.recordings + 1)
+                        if (part.renameTo(file)) { if (app.settings.on(dev.k80.noir.dialer.data.Settings.ENCRYPT_RECORDINGS, false)) runCatching { dev.k80.noir.dialer.data.AudioVault.encryptFile(file, app.vault) }; count = count.copy(recordings = count.recordings + 1) }
                     }
                 }
             }

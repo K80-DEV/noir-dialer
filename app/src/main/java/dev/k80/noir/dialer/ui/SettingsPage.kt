@@ -6,8 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -157,6 +159,17 @@ private fun RecordingPart(app: PhoneApp) {
     var dryRunResult by remember { mutableStateOf("") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { checkTick++ }) { Text(stringResource(R.string.helper_reconnect)) }
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        if (power != null && !power.isIgnoringBatteryOptimizations(context.packageName)) {
+            OutlinedButton(onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.fromParts("package", context.packageName, null))
+                    )
+                }
+            }) { Text(stringResource(R.string.battery_unrestricted)) }
+        }
         OutlinedButton(
             enabled = !dryRunBusy,
             onClick = {
@@ -299,10 +312,43 @@ private fun CallingPart(app: PhoneApp) {
         }
         Text(stringResource(R.string.default_sim_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+        var renaming by remember { mutableStateOf<Dialer.Account?>(null) }
+        var toneSimKey by remember { mutableStateOf<String?>(null) }
+        val tonePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val key = toneSimKey ?: return@rememberLauncherForActivityResult
+            if (res.resultCode == android.app.Activity.RESULT_OK) {
+                @Suppress("DEPRECATION")
+                val uri = res.data?.getParcelableExtra<android.net.Uri>(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                app.settings.set(Settings.SIM_RINGTONE_PREFIX + key, uri?.toString().orEmpty())
+            }
+            toneSimKey = null
+        }
+        var renameDraft by remember { mutableStateOf("") }
         Text(stringResource(R.string.sim_order_label), Modifier.padding(top = 8.dp))
         accounts.forEachIndexed { index, sim ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${index + 1}. ${sim.name.ifEmpty { sim.handle.id }}", Modifier.weight(1f))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    val dotColor = sim.color?.let { androidx.compose.ui.graphics.Color(it.toULong() or 0xFF000000uL) }
+                    if (dotColor != null) {
+                        androidx.compose.foundation.Canvas(Modifier.size(10.dp)) { drawCircle(dotColor) }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("${index + 1}. ${sim.name.ifEmpty { sim.handle.id }}")
+                }
+                TextButton(onClick = {
+                    renameDraft = app.settings.text(Settings.SIM_LABEL_PREFIX + sim.key)
+                    renaming = sim
+                }) { Text(stringResource(R.string.sim_rename)) }
+                TextButton(onClick = {
+                    toneSimKey = sim.key
+                    val existing = app.settings.text(Settings.SIM_RINGTONE_PREFIX + sim.key).takeIf { it.isNotEmpty() }?.let(android.net.Uri::parse)
+                    tonePicker.launch(
+                        Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_RINGTONE)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existing)
+                    )
+                }) { Text(stringResource(R.string.sim_ringtone)) }
                 TextButton(
                     enabled = index > 0,
                     onClick = {
@@ -324,6 +370,46 @@ private fun CallingPart(app: PhoneApp) {
                     },
                 ) { Text("↓") }
             }
+            val simPalette = listOf(null, 0xFF2196F3L, 0xFF4CAF50L, 0xFFFF9800L, 0xFF9C27B0L, 0xFFE91E63L)
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.sim_color_label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                simPalette.forEach { hex ->
+                    val active = sim.color == hex
+                    Surface(
+                        modifier = Modifier.size(20.dp).clickable {
+                            app.settings.set(Settings.SIM_COLOR_PREFIX + sim.key, hex?.toString().orEmpty())
+                            accounts = Dialer(context).accounts()
+                        },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = hex?.let { androidx.compose.ui.graphics.Color(it.toULong() or 0xFF000000uL) } ?: MaterialTheme.colorScheme.surfaceVariant,
+                        border = if (active) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
+                    ) {}
+                }
+            }
+        }
+        renaming?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renaming = null },
+                title = { Text(stringResource(R.string.sim_rename_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.sim_rename_hint)) },
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        app.settings.set(Settings.SIM_LABEL_PREFIX + target.key, renameDraft.trim())
+                        accounts = Dialer(context).accounts()
+                        renaming = null
+                    }) { Text(stringResource(R.string.save)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
         }
     }
 
@@ -379,10 +465,214 @@ private fun CallingPart(app: PhoneApp) {
     val state by produceState("", carrier) { while (carrier) { value = app.settings.text(CarrierVoicemail.STATE); kotlinx.coroutines.delay(1_500) }; value = "" }
     Text(stringResource(R.string.carrier_voicemail_text) + if (state.isEmpty()) "" else "\n" + state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+    var declineReplies by remember { mutableStateOf(app.settings.text(Settings.DECLINE_REPLIES)) }
+    OutlinedTextField(
+        value = declineReplies,
+        onValueChange = {
+            declineReplies = it
+            app.settings.set(Settings.DECLINE_REPLIES, it)
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        label = { Text(stringResource(R.string.decline_replies_label)) },
+        supportingText = { Text(stringResource(R.string.decline_replies_help)) },
+        minLines = 2,
+        maxLines = 4,
+    )
+    var showSpeedDial by remember { mutableStateOf(false) }
+    var blockImportResult by remember { mutableStateOf("") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+        OutlinedButton(onClick = { showSpeedDial = true }) { Text(stringResource(R.string.speed_dial_title)) }
+        OutlinedButton(onClick = {
+            scope.launch(Dispatchers.IO) {
+                val imported = runCatching {
+                    val uri = android.provider.BlockedNumberContract.BlockedNumbers.CONTENT_URI
+                    val existing = app.data.blocks().map { Numbers.clean(it.second.number) }.toSet()
+                    var count = 0
+                    context.contentResolver.query(uri, arrayOf(android.provider.BlockedNumberContract.BlockedNumbers.COLUMN_ORIGINAL_NUMBER), null, null, null)?.use { c ->
+                        while (c.moveToNext()) {
+                            val num = c.getString(0).orEmpty().trim()
+                            if (num.isNotEmpty() && Numbers.clean(num) !in existing) {
+                                app.data.block(BlockEntry(num, Match.EXACT))
+                                count++
+                            }
+                        }
+                    }
+                    count
+                }.getOrDefault(-1)
+                blockImportResult = if (imported < 0) context.getString(R.string.system_blocks_unavailable)
+                else context.getString(R.string.system_blocks_imported, imported)
+            }
+        }) { Text(stringResource(R.string.import_system_blocks)) }
+    }
+    if (blockImportResult.isNotEmpty()) {
+        Text(blockImportResult, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (showSpeedDial) {
+        AlertDialog(
+            onDismissRequest = { showSpeedDial = false },
+            title = { Text(stringResource(R.string.speed_dial_title)) },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (digit in '2'..'9') {
+                        var value by remember(digit) { mutableStateOf(app.settings.text(Settings.SPEED_DIAL_PREFIX + digit)) }
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = {
+                                value = it
+                                app.settings.set(Settings.SPEED_DIAL_PREFIX + digit, it.trim())
+                            },
+                            singleLine = true,
+                            label = { Text(stringResource(R.string.speed_dial_key, digit.toString())) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton({ showSpeedDial = false }) { Text(stringResource(R.string.done)) } },
+        )
+    }
+    var showStats by remember { mutableStateOf(false) }
+    var spamKeepDays by remember { mutableStateOf(app.settings.text(Settings.SPAM_KEEP_DAYS, "30")) }
+    OutlinedTextField(
+        value = spamKeepDays,
+        onValueChange = { raw ->
+            val digits = raw.filter { it in '0'..'9' }.take(4)
+            spamKeepDays = digits
+            app.settings.set(Settings.SPAM_KEEP_DAYS, digits.ifEmpty { "0" })
+        },
+        singleLine = true,
+        label = { Text(stringResource(R.string.spam_keep_days)) },
+        supportingText = { Text(stringResource(R.string.spam_keep_days_help)) },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    )
+    OutlinedButton(onClick = { showStats = true }, modifier = Modifier.padding(top = 4.dp)) {
+        Text(stringResource(R.string.call_stats_button))
+    }
+    if (showStats) {
+        val logs by loaded(emptyList<dev.k80.noir.dialer.data.LoggedCall>(), showStats) { dev.k80.noir.dialer.data.CallLogs(context).newest(500) }
+        val spamCount by loaded(0, showStats) { app.data.talks().count { it.ending == dev.k80.noir.dialer.agent.Ending.SPAM || it.ending == dev.k80.noir.dialer.agent.Ending.SILENT } }
+        val simLabels = remember { Dialer(context).simLabels(onlyWhenMultiple = false) }
+        AlertDialog(
+            onDismissRequest = { showStats = false },
+            title = { Text(stringResource(R.string.call_stats_title)) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val grouped = logs.groupBy { simLabels[it.account] ?: "Primary" }
+                    for ((simName, rows) in grouped) {
+                        val totalSec = rows.sumOf { it.seconds }
+                        val missed = rows.count { it.type == android.provider.CallLog.Calls.MISSED_TYPE }
+                        Text(
+                            "$simName: ${rows.size} calls · $missed missed · ${totalSec / 60}m talk",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.call_stats_spam, spamCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = { TextButton({ showStats = false }) { Text(stringResource(R.string.done)) } },
+        )
+    }
+    var testNumber by remember { mutableStateOf("") }
+    var testResult by remember { mutableStateOf("") }
+    val exportBlocks = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            runCatching {
+                val lines = buildList {
+                    add("number,match")
+                    app.data.blocks().forEach { add("${it.second.number},${it.second.match.name}") }
+                }
+                context.contentResolver.openOutputStream(uri)?.use { it.write(lines.joinToString("\n").toByteArray()) }
+            }
+        }
+    }
+    OutlinedTextField(
+        value = testNumber,
+        onValueChange = { testNumber = it },
+        singleLine = true,
+        label = { Text(stringResource(R.string.rule_tester_label)) },
+        trailingIcon = {
+            if (testNumber.isNotBlank()) TextButton(onClick = {
+                scope.launch(Dispatchers.IO) {
+                    val blocks = app.data.blocks().map { it.second }
+                    val allowed = app.data.allowed().toSet()
+                    val clean = Numbers.clean(testNumber)
+                    val matched = blocks.any { b ->
+                        when (b.match) {
+                            Match.EXACT -> clean == Numbers.clean(b.number)
+                            Match.RELAXED -> Numbers.relaxed(clean, b.number)
+                            Match.STARTS -> clean.startsWith(Numbers.clean(b.number))
+                            Match.REGEX -> BlockEntry.matchesRegex(b.number, testNumber)
+                        }
+                    }
+                    testResult = when {
+                        clean in allowed -> context.getString(R.string.rule_tester_allowed)
+                        matched -> context.getString(R.string.rule_tester_blocked)
+                        app.spam.lists(clean) -> context.getString(R.string.rule_tester_spam)
+                        else -> context.getString(R.string.rule_tester_normal)
+                    }
+                }
+            }) { Text(stringResource(R.string.rule_tester_run)) }
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    )
+    if (testResult.isNotEmpty()) Text(testResult, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    OutlinedButton(onClick = { exportBlocks.launch("noir-blocks.csv") }, modifier = Modifier.padding(top = 4.dp)) {
+        Text(stringResource(R.string.export_blocks))
+    }
     OutlinedButton(onClick = { showForwarding = true }, modifier = Modifier.padding(top = 4.dp)) {
         Text(stringResource(R.string.forwarding_button))
     }
     if (showForwarding) ForwardingDialog(onDismiss = { showForwarding = false })
+
+    Title(R.string.contacts_sync_title)
+    var syncEnabled by remember { mutableStateOf(app.settings.on(Settings.SYNC_GOOGLE_CONTACTS)) }
+    var syncStatus by remember { mutableStateOf("") }
+    var lastSync by remember { mutableStateOf(dev.k80.noir.dialer.data.ContactsSync.lastSyncLabel(context)) }
+    val provider = remember { dev.k80.noir.dialer.data.ContactsSync.provider(context) }
+    val providerLabel = stringResource(
+        when (provider) {
+            dev.k80.noir.dialer.data.GoogleProvider.MICROG -> R.string.contacts_sync_provider_microg
+            dev.k80.noir.dialer.data.GoogleProvider.GOOGLE -> R.string.contacts_sync_provider_google
+            dev.k80.noir.dialer.data.GoogleProvider.NONE -> R.string.contacts_sync_provider_none
+        }
+    )
+    Text(stringResource(R.string.contacts_sync_provider, providerLabel), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.contacts_sync_toggle), Modifier.weight(1f))
+        Switch(syncEnabled, { desired ->
+            syncEnabled = desired
+            app.settings.set(Settings.SYNC_GOOGLE_CONTACTS, desired)
+            val changed = dev.k80.noir.dialer.data.ContactsSync.setGoogleAutoSync(context, desired)
+            if (desired) {
+                val requested = dev.k80.noir.dialer.data.ContactsSync.syncNow(context, onlyGoogle = true)
+                lastSync = dev.k80.noir.dialer.data.ContactsSync.lastSyncLabel(context)
+                syncStatus = if (requested > 0 || changed > 0) context.getString(R.string.contacts_sync_requested, requested)
+                    else context.getString(R.string.contacts_sync_no_account)
+            } else {
+                syncStatus = ""
+            }
+        })
+    }
+    Text(stringResource(R.string.contacts_sync_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (lastSync.isNotEmpty()) {
+        Text(stringResource(R.string.contacts_sync_last, lastSync), style = MaterialTheme.typography.bodySmall)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = {
+            val requested = dev.k80.noir.dialer.data.ContactsSync.syncNow(context, onlyGoogle = false)
+            lastSync = dev.k80.noir.dialer.data.ContactsSync.lastSyncLabel(context)
+            syncStatus = if (requested > 0) context.getString(R.string.contacts_sync_requested, requested)
+                else context.getString(R.string.contacts_sync_no_account)
+        }) { Text(stringResource(R.string.contacts_sync_now)) }
+        TextButton(onClick = { dev.k80.noir.dialer.data.ContactsSync.openSyncSettings(context) }) {
+            Text(stringResource(R.string.contacts_sync_settings))
+        }
+    }
+    if (syncStatus.isNotEmpty()) Text(syncStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 }
 
 /** Chooses what is seen while it rings, for one number or for everybody. */
@@ -402,7 +692,7 @@ fun PicturePart(app: PhoneApp, number: String?) {
 }
 
 @Composable
-private fun matchName(match: Match) = stringResource(when (match) { Match.EXACT -> R.string.match_exact; Match.RELAXED -> R.string.match_relaxed; Match.STARTS -> R.string.match_starts })
+private fun matchName(match: Match) = stringResource(when (match) { Match.EXACT -> R.string.match_exact; Match.RELAXED -> R.string.match_relaxed; Match.STARTS -> R.string.match_starts; Match.REGEX -> R.string.match_regex })
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

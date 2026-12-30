@@ -115,12 +115,51 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
 
     fun gone(id: Int) = manager.cancel("call", id)
 
+    /** Posts a missed-call notification with Call back, Message, and Block actions. */
+    fun missed(number: String, name: String) {
+        if (number.isBlank()) return
+        val title = name.ifBlank { number }
+        val open = PendingIntent.getActivity(
+            context, number.hashCode(),
+            Intent(context, dev.k80.noir.dialer.ui.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val callback = PendingIntent.getActivity(
+            context, number.hashCode() + 1,
+            Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = PendingIntent.getActivity(
+            context, number.hashCode() + 2,
+            Intent(Intent.ACTION_SENDTO, android.net.Uri.fromParts("smsto", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val block = PendingIntent.getBroadcast(
+            context, number.hashCode() + 3,
+            Intent(context, CallReceiver::class.java).setAction(BLOCK_NUMBER).putExtra(EXTRA_NUMBER, number),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = Notification.Builder(context, MESSAGE)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle(context.getString(R.string.missed_call_notice_title))
+            .setContentText(title)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.call_back), callback).build())
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.message), text).build())
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.block), block).build())
+        runCatching { manager.notify("missed", number.hashCode(), builder.build()) }
+    }
+
     private fun act(call: LiveCall, what: String) = PendingIntent.getBroadcast(
         context, call.id, Intent(context, CallReceiver::class.java).setAction(what).putExtra(CallActivity.CALL, call.id), PendingIntent.FLAG_IMMUTABLE,
     )
 
     companion object {
         const val DECLINE = "decline"
+        const val BLOCK_NUMBER = "block_number"
+        const val EXTRA_NUMBER = "number"
         private const val RINGING = "ringing"
         private const val SILENT = "silent"
         private const val MESSAGE = "messages"
@@ -131,6 +170,15 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
 /** The buttons in the notification. */
 class CallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == CallNotifier.BLOCK_NUMBER) {
+            val number = intent.getStringExtra(CallNotifier.EXTRA_NUMBER).orEmpty()
+            if (number.isNotBlank()) {
+                val app = PhoneApp.of(context)
+                app.data.block(dev.k80.noir.dialer.rules.BlockEntry(number, dev.k80.noir.dialer.rules.Match.EXACT))
+                context.getSystemService(NotificationManager::class.java)?.cancel("missed", number.hashCode())
+            }
+            return
+        }
         val call = Calls.all.value.firstOrNull { it.id == intent.getIntExtra(CallActivity.CALL, 0) } ?: return PhoneApp.of(context).notifier.gone(intent.getIntExtra(CallActivity.CALL, 0))
         if (intent.action == CallNotifier.DECLINE) Calls.hangUp(call)
     }

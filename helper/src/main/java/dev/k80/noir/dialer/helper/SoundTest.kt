@@ -21,15 +21,28 @@ class SoundTest(private val context: Context, private val access: SoundAccess) {
 
     class Voice(val samples: ByteArray, val rate: Int, val tone: Boolean)
 
+    /** Checks Shizuku/Shevery binder access and audio state without requiring an active call. */
+    fun quickCheck(): String {
+        val lines = mutableListOf("NOIR Dialer Helper ${BuildConfig.VERSION_NAME}", "phone=${Build.MODEL}")
+        val sound = access.connect() ?: return (lines + "access=no").joinToString("\n")
+        lines += "access=ok"
+        lines += runCatching { sound.look() }.getOrElse { "look=${it.message}" }
+        return lines.joinToString("\n")
+    }
+
     /** [show] gets the step that begins. Answers the report. */
-    fun run(show: (Step?) -> Unit): String {
+    fun run(show: (Step?) -> Unit, audioOnly: Boolean = false): String {
         val lines = mutableListOf("NOIR Dialer Helper ${BuildConfig.VERSION_NAME}", "phone=${Build.MODEL}")
         val sound = access.connect() ?: return (lines + "access=no").joinToString("\n")
         lines += runCatching { sound.look() }.getOrElse { "look=${it.message}" }
         // An unknown mode is no reason to stop, only a phone that says it is not in a call.
         if (lines.joinToString("\n").lineSequence().any { it.startsWith("mode=") && it.drop(5).toIntOrNull().let { mode -> mode != null && mode != 2 && mode != 3 } }) return (lines + "call=no").joinToString("\n")
         val internet = lines.joinToString("\n").lineSequence().any { it == "mode=3" }
-        lines += "recording=" + if (internet) "not tested in internet calls" else hear(sound, show)
+        lines += "recording=" + when {
+            audioOnly -> "skipped"
+            internet -> "not tested in internet calls"
+            else -> hear(sound, show)
+        }
         show(Step.SPEAK)
         val voice = voice()
         lines += "voice=" + if (voice.tone) "tone" else "speech"

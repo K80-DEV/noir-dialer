@@ -5,6 +5,8 @@ import android.provider.CallLog
 import android.text.format.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,18 +79,59 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
     if (chosen.isNotEmpty()) NumberSheet(app, chosen, change, call, onPickSim = pickSim) { chosen = "" }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) tab = Tab.KEYS }
     LaunchedEffect(openUpdates) { if (openUpdates > 0) tab = Tab.SETTINGS }
+    val unreadTalks by loaded(0, change) { app.data.talks().count { !it.read } }
+    val recentMissed = remember(recent) {
+        val dayAgo = System.currentTimeMillis() - 86_400_000L
+        recent?.count { it.first.type == CallLog.Calls.MISSED_TYPE && it.first.at >= dayAgo } ?: 0
+    }
     Scaffold(bottomBar = {
-        NavigationBar { for (item in Tab.entries) NavigationBarItem(tab == item, { tab = item }, { Icon(painterResource(item.icon), null) }, label = { Text(stringResource(item.label), maxLines = 1) }) }
+        NavigationBar {
+            for (item in Tab.entries) {
+                val badgeCount = when (item) {
+                    Tab.RECENT -> recentMissed
+                    Tab.MESSAGES -> unreadTalks
+                    else -> 0
+                }
+                NavigationBarItem(
+                    tab == item,
+                    { tab = item },
+                    {
+                        if (badgeCount > 0) {
+                            BadgedBox(badge = { Badge { Text(if (badgeCount > 99) "99+" else "$badgeCount") } }) {
+                                Icon(painterResource(item.icon), null)
+                            }
+                        } else {
+                            Icon(painterResource(item.icon), null)
+                        }
+                    },
+                    label = { Text(stringResource(item.label), maxLines = 1) },
+                )
+            }
+        }
     }) { space ->
         Box(Modifier.padding(space).fillMaxSize(), Alignment.TopCenter) { Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             val main = remember(refresh) { holds(RoleManager.ROLE_DIALER) }
             if (!main) Setup(R.string.make_default) { askRole(RoleManager.ROLE_DIALER) }
             else if (remember(refresh) { !holds(RoleManager.ROLE_CALL_SCREENING) }) Setup(R.string.make_screening) { askRole(RoleManager.ROLE_CALL_SCREENING) }
+            val mismatch = remember(refresh) { dev.k80.noir.dialer.record.HelperLink.versionMismatch(context) }
+            if (mismatch != null) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.helper_version_mismatch, mismatch.first, mismatch.second),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { tab = Tab.SETTINGS }) { Text(stringResource(R.string.open_settings)) }
+                    }
+                }
+            }
             when (tab) {
                 Tab.KEYS -> {
                     val accounts = remember(refresh, change, tab) { dialer.accounts() }
                     val defaultName = accounts.firstOrNull { it.key == app.settings.text(Settings.DEFAULT_SIM) }?.name
-                    Keys(typed, onTyped, { dialer.voicemail() }, call, accounts.size > 1, defaultName, pickSim)
+                    Keys(typed, onTyped, { dialer.voicemail() }, call, accounts.size > 1, defaultName, pickSim, app, refresh)
                 }
                 Tab.RECENT -> Recents(recent, call) { chosen = it }
                 Tab.PEOPLE -> Contacts(app, refresh, call) { chosen = it }
@@ -124,8 +167,45 @@ private fun ColumnScope.Keys(
     multiSim: Boolean = false,
     defaultSimName: String? = null,
     onPickSim: (String) -> Unit = call,
+    app: PhoneApp? = null,
+    refresh: Int = 0,
 ) = Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp).weight(1f)) {
+    val people by loaded(emptyList(), app, refresh) { app?.people?.all().orEmpty() }
+    val t9Matches = remember(typed, people) {
+        if (typed.length < 2) emptyList()
+        else people.filter { dev.k80.noir.dialer.rules.T9.matches(typed, it.name, it.number) }.take(3)
+    }
+    val keyContext = LocalContext.current
+    val pastedNumber = remember(typed, refresh) {
+        if (typed.isNotEmpty()) null
+        else runCatching {
+            val clip = keyContext.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+            val raw = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(keyContext)?.toString().orEmpty().trim()
+            val digits = raw.filter { it in '0'..'9' }
+            if (digits.length in 7..15 && raw.all { it in "0123456789+()-. \u00A0" }) raw else null
+        }.getOrNull()
+    }
     Spacer(Modifier.weight(1f))
+    if (pastedNumber != null) {
+        AssistChip(
+            onClick = { onTyped(pastedNumber) },
+            label = { Text(stringResource(R.string.paste_number, pastedNumber), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
+        )
+    }
+    if (t9Matches.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (person in t9Matches) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { call(person.number) }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(person.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(person.number, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(typed, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.StartEllipsis)
         if (typed.isNotEmpty()) TextButton({ onTyped(typed.dropLast(1)) }) { Text("⌫", style = MaterialTheme.typography.titleLarge) }
@@ -137,7 +217,15 @@ private fun ColumnScope.Keys(
             val sign = "123456789*0#"[index]
             Column(
                 Modifier.size(96.dp, 68.dp).combinedClickable(onLongClick = {
-                    when (sign) { '0' -> onTyped("$typed+"); '1' -> if (typed.isEmpty()) voicemail() else onTyped(typed + sign); else -> onTyped(typed + sign) }
+                    when (sign) {
+                        '0' -> onTyped("$typed+")
+                        '1' -> if (typed.isEmpty()) voicemail() else onTyped(typed + sign)
+                        in '2'..'9' -> {
+                            val assigned = if (typed.isEmpty()) app?.settings?.text(Settings.SPEED_DIAL_PREFIX + sign).orEmpty().trim() else ""
+                            if (assigned.isNotEmpty()) call(assigned) else onTyped(typed + sign)
+                        }
+                        else -> onTyped(typed + sign)
+                    }
                 }) { onTyped(typed + sign) }, Arrangement.Center, Alignment.CenterHorizontally,
             ) {
                 Text("$sign", style = MaterialTheme.typography.headlineMedium)
@@ -198,8 +286,40 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
     if (rows.isEmpty()) return Empty(R.string.no_calls)
     val context = LocalContext.current
     val simLabels = remember { Dialer(context).simLabels(onlyWhenMultiple = true) }
+    var filter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Missed, 2=Outgoing, 3=Incoming
+    var query by rememberSaveable { mutableStateOf("") }
+    var grouped by rememberSaveable { mutableStateOf(true) }
+    val filtered = remember(rows, filter, query, grouped) {
+        val q = query.trim()
+        val base = rows.filter { (item, name) ->
+            val matchKind = when (filter) {
+                1 -> item.type == CallLog.Calls.MISSED_TYPE
+                2 -> item.type == CallLog.Calls.OUTGOING_TYPE
+                3 -> item.type == CallLog.Calls.INCOMING_TYPE
+                else -> true
+            }
+            val matchText = q.isEmpty() || name.contains(q, true) || item.number.contains(q, true)
+            matchKind && matchText
+        }
+        if (!grouped) base.map { Triple(it.first, it.second, 1) }
+        else base.groupBy { if (it.first.number.isNotEmpty()) it.first.number else "${it.first.id}" }
+            .values.map { group ->
+                val newest = group.first()
+                Triple(newest.first, newest.second, group.size)
+            }
+            .sortedByDescending { it.first.at }
+    }
+    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), label = { Text(stringResource(R.string.search)) }, singleLine = true)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(filter == 0, { filter = 0 }, { Text(stringResource(R.string.filter_all)) })
+        FilterChip(filter == 1, { filter = 1 }, { Text(stringResource(R.string.missed)) })
+        FilterChip(filter == 2, { filter = 2 }, { Text(stringResource(R.string.outgoing)) })
+        FilterChip(filter == 3, { filter = 3 }, { Text(stringResource(R.string.incoming)) })
+        FilterChip(grouped, { grouped = !grouped }, { Text(stringResource(R.string.filter_grouped)) })
+    }
+    if (filtered.isEmpty()) return Empty(R.string.no_calls)
     LazyColumn {
-        items(rows, { it.first.id }) { (item, name) ->
+        items(filtered, { it.first.id }) { (item, name, count) ->
             val missed = item.type == CallLog.Calls.MISSED_TYPE
             val kind = stringResource(when (item.type) {
                 CallLog.Calls.MISSED_TYPE -> R.string.missed
@@ -211,7 +331,8 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
             })
             val time = DateUtils.getRelativeTimeSpanString(item.at).toString()
             val simLabel = if (item.app.isEmpty() && item.account.isNotEmpty()) simLabels[item.account] else null
-            Line(name.ifEmpty { stringResource(R.string.hidden_number) }, listOfNotNull(item.app.takeIf { it.isNotEmpty() }, simLabel, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "), missed, { if (item.number.isNotEmpty()) call(item.number) }) { if (item.number.isNotEmpty()) TextButton({ more(item.number) }) { Text(stringResource(R.string.more)) } }
+            val displayName = name.ifEmpty { stringResource(R.string.hidden_number) } + if (count > 1) " ($count)" else ""
+            Line(displayName, listOfNotNull(item.app.takeIf { it.isNotEmpty() }, simLabel, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "), missed, { if (item.number.isNotEmpty()) call(item.number) }) { if (item.number.isNotEmpty()) TextButton({ more(item.number) }) { Text(stringResource(R.string.more)) } }
         }
     }
 }
@@ -223,6 +344,20 @@ private fun Contacts(app: PhoneApp, refresh: Int, call: (String) -> Unit, more: 
     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(12.dp), label = { Text(stringResource(R.string.search)) }, singleLine = true)
     val digits = Numbers.clean(search)
     val found = remember(people, search) { people.filter { it.name.contains(search.trim(), true) || digits.length > 2 && digits in Numbers.clean(it.number) } }
+    val favorites = remember(people) { people.filter { it.starred }.take(10) }
+    if (search.isBlank() && favorites.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (fav in favorites) {
+                AssistChip(
+                    onClick = { call(fav.number) },
+                    label = { Text("★ " + fav.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
     if (found.isEmpty()) return Empty(R.string.no_contacts)
     LazyColumn { items(found, { "${it.id} ${it.number}" }) { Line((if (it.starred) "★ " else "") + it.name, it.number, onClick = { call(it.number) }) { TextButton({ more(it.number) }) { Text(stringResource(R.string.more)) } } } }
 }

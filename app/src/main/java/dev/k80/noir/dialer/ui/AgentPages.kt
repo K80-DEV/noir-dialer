@@ -40,6 +40,12 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MessagesPage(app: PhoneApp, change: Int, call: (String) -> Unit) {
+    PrivacyGate(app, stringResource(R.string.messages)) { MessagesPageBody(app, change, call) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MessagesPageBody(app: PhoneApp, change: Int, call: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val talks by loaded(emptyList<Talk>(), change) { app.data.talks() }
@@ -208,6 +214,40 @@ fun AgentPart(app: PhoneApp) {
     Small(R.string.agent_facts_text)
     Words(app, Settings.AGENT_CALL_BACK, R.string.topic_call_back)
     Words(app, Settings.AGENT_WHERE, R.string.topic_where)
+    Text(stringResource(R.string.hold_music_title), Modifier.padding(top = 8.dp))
+    val holdContext = LocalContext.current
+    var holdName by remember { mutableStateOf(dev.k80.noir.dialer.agent.HoldMusic.displayName(holdContext)) }
+    var holdPlaying by remember { mutableStateOf(false) }
+    val pickHold = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { dev.k80.noir.dialer.agent.HoldMusic.save(holdContext, uri) }
+                .onSuccess { holdName = it }
+        }
+    }
+    Text(
+        if (holdName.isNotEmpty()) stringResource(R.string.hold_music_current, holdName) else stringResource(R.string.hold_music_none),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { pickHold.launch(arrayOf("audio/*")) }) { Text(stringResource(R.string.hold_music_upload)) }
+        if (holdName.isNotEmpty()) {
+            OutlinedButton(onClick = {
+                if (holdPlaying) {
+                    dev.k80.noir.dialer.agent.HoldMusic.stop()
+                    holdPlaying = false
+                } else {
+                    holdPlaying = dev.k80.noir.dialer.agent.HoldMusic.start(holdContext)
+                }
+            }) { Text(stringResource(if (holdPlaying) R.string.hold_music_stop else R.string.hold_music_preview)) }
+            TextButton(onClick = {
+                dev.k80.noir.dialer.agent.HoldMusic.clear(holdContext)
+                holdPlaying = false
+                holdName = ""
+            }) { Text(stringResource(R.string.delete)) }
+        }
+    }
+    Switched(app, R.string.hold_music_on_hold, Settings.HOLD_MUSIC_ON_HOLD, true)
 }
 
 /** What the agent may tell one person, and how they prove who they are. */
