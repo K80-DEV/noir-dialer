@@ -533,4 +533,6 @@
     <string name="recent_agent_taken">Agent · Answered</string>
     <string name="recent_agent_carrier">Carrier voicemail</string>
     <string name="recent_agent_screened">Agent · Screened</string>
+    <string name="message_action">Message</string>
+    <string name="copied_number">Number copied</string>
 </resources>

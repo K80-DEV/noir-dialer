@@ -2,17 +2,28 @@ package dev.k80.noir.dialer.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
@@ -28,7 +39,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** Everything about one number: call, label, block, notes and reminders. */
+/** Everything about one number: quick action tiles (call, message, copy, block, remind), label, notes, and reminders. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Unit, onPickSim: ((String) -> Unit)? = null, close: () -> Unit) {
@@ -41,37 +52,46 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
     val blocks by loaded(emptyList(), number, change) { app.data.blocks().filter { Numbers.relaxed(it.second.number, number) } }
     val notes by loaded(emptyList(), number, change) { app.data.notes(number) }
     val reminders by loaded(emptyList(), number, change) { app.data.reminders().filter { Numbers.relaxed(it.number, number) } }
+    val copiedText = stringResource(R.string.copied_number)
     var label by rememberSaveable(number, tag) { mutableStateOf(tag) }
     var text by rememberSaveable(number) { mutableStateOf("") }
     ModalBottomSheet(close) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
             Text(contact ?: tag.ifEmpty { number }, style = MaterialTheme.typography.titleLarge)
             if (contact != null || tag.isNotEmpty()) Text(number, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ call(number); close() }) { Text(stringResource(R.string.call)) }
-                if (multiSim && onPickSim != null) {
-                    OutlinedButton({ onPickSim(number); close() }) { Text(stringResource(R.string.call_with_sim)) }
-                }
-                if (multiSim) {
-                    val simAccounts = remember { dev.k80.noir.dialer.call.Dialer(context).accounts() }
-                    var pinMenu by remember { mutableStateOf(false) }
-                    androidx.compose.foundation.layout.Box {
-                        OutlinedButton(onClick = { pinMenu = true }) { Text(stringResource(R.string.always_use_sim)) }
-                        DropdownMenu(pinMenu, { pinMenu = false }) {
-                            for (sim in simAccounts) {
-                                DropdownMenuItem(
-                                    text = { Text(sim.name.ifEmpty { sim.handle.id }) },
-                                    onClick = {
-                                        pinMenu = false
-                                        work { app.data.plan(dev.k80.noir.dialer.rules.DialPlan(dev.k80.noir.dialer.rules.Numbers.clean(number), dev.k80.noir.dialer.rules.Match.EXACT, sim.key)) }
-                                    },
-                                )
-                            }
-                        }
+
+            // Action tiles row
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile(
+                    icon = R.drawable.ic_call,
+                    label = stringResource(R.string.call),
+                    emphasized = true,
+                    modifier = Modifier.weight(1f),
+                ) { call(number); close() }
+                ActionTile(
+                    icon = R.drawable.ic_messages,
+                    label = stringResource(R.string.message_action),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
                     }
+                    close()
                 }
-                OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }) { Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock)) }
-                OutlinedButton({
+                ActionTile(
+                    icon = R.drawable.ic_keys,
+                    label = stringResource(R.string.copy),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("Number", number))
+                    Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
+                }
+                ActionTile(
+                    icon = R.drawable.ic_recent,
+                    label = stringResource(R.string.remind_me),
+                    modifier = Modifier.weight(1f),
+                ) {
                     val today = LocalDate.now()
                     DatePickerDialog(context, { _, year, month, day ->
                         TimePickerDialog(context, { _, hour, minute ->
@@ -81,8 +101,37 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                             work { Reminders(context).add(number, words, at) }
                         }, 9, 0, DateFormat.is24HourFormat(context)).show()
                     }, today.year, today.monthValue - 1, today.dayOfMonth).show()
-                }) { Text(stringResource(R.string.remind_me)) }
+                }
             }
+
+            // Secondary tiles/actions row
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (multiSim && onPickSim != null) {
+                    OutlinedButton({ onPickSim(number); close() }) { Text(stringResource(R.string.call_with_sim)) }
+                }
+                if (multiSim) {
+                    val simAccounts = remember { Dialer(context).accounts() }
+                    var pinMenu by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { pinMenu = true }) { Text(stringResource(R.string.always_use_sim)) }
+                        DropdownMenu(pinMenu, { pinMenu = false }) {
+                            for (sim in simAccounts) {
+                                DropdownMenuItem(
+                                    text = { Text(sim.name.ifEmpty { sim.handle.id }) },
+                                    onClick = {
+                                        pinMenu = false
+                                        work { app.data.plan(dev.k80.noir.dialer.rules.DialPlan(Numbers.clean(number), dev.k80.noir.dialer.rules.Match.EXACT, sim.key)) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }) {
+                    Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock))
+                }
+            }
+
             if (contact == null) {
                 OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.label)) }, supportingText = { Text(stringResource(R.string.label_text)) }, singleLine = true)
                 if (label != tag) TextButton({ val name = label; work { app.data.tag(number, name) } }) { Text(stringResource(R.string.save)) }
@@ -93,6 +142,27 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
             if (text.isNotBlank()) TextButton({ val words = text.trim(); text = ""; work { app.data.save(Note(0, number, words, System.currentTimeMillis())) } }) { Text(stringResource(R.string.save_note)) }
             for (item in reminders) Entry("⏰ " + DateUtils.formatDateTime(context, item.at, WHEN), item.text) { work { Reminders(context).remove(item.id) } }
             for (note in notes) Entry(DateUtils.formatDateTime(context, note.at, WHEN), note.text) { work { app.data.removeNote(note.id) } }
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(icon: Int, label: String, modifier: Modifier = Modifier, emphasized: Boolean = false, onClick: () -> Unit) {
+    val bg = if (emphasized) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+        color = bg,
+        contentColor = fg,
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
