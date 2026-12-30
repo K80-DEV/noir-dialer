@@ -527,4 +527,10 @@
     <string name="contacts_sync_settings">System sync</string>
     <string name="contacts_sync_requested">Requested sync for %1$d account(s).</string>
     <string name="contacts_sync_no_account">No syncable account found. Open System sync to add one in microG or Android.</string>
+    <string name="recent_agent_message">Agent · Message</string>
+    <string name="recent_agent_spam">Agent · Spam</string>
+    <string name="recent_agent_not_me">Agent · Wrong number</string>
+    <string name="recent_agent_taken">Agent · Answered</string>
+    <string name="recent_agent_carrier">Carrier voicemail</string>
+    <string name="recent_agent_screened">Agent · Screened</string>
 </resources>

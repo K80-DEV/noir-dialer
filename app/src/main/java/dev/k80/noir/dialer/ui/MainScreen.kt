@@ -286,19 +286,20 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
     if (rows.isEmpty()) return Empty(R.string.no_calls)
     val context = LocalContext.current
     val simLabels = remember { Dialer(context).simLabels(onlyWhenMultiple = true) }
-    var filter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Missed, 2=Outgoing, 3=Incoming
+    var filter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Missed, 2=Outgoing, 3=Incoming, 4=Agent
     var query by rememberSaveable { mutableStateOf("") }
     var grouped by rememberSaveable { mutableStateOf(true) }
     val filtered = remember(rows, filter, query, grouped) {
         val q = query.trim()
         val base = rows.filter { (item, name) ->
             val matchKind = when (filter) {
-                1 -> item.type == CallLog.Calls.MISSED_TYPE
+                1 -> item.type == CallLog.Calls.MISSED_TYPE && item.agentEnding == null
                 2 -> item.type == CallLog.Calls.OUTGOING_TYPE
-                3 -> item.type == CallLog.Calls.INCOMING_TYPE
+                3 -> item.type == CallLog.Calls.INCOMING_TYPE && item.agentEnding == null
+                4 -> item.agentEnding != null
                 else -> true
             }
-            val matchText = q.isEmpty() || name.contains(q, true) || item.number.contains(q, true)
+            val matchText = q.isEmpty() || name.contains(q, true) || item.number.contains(q, true) || item.agentName.contains(q, true)
             matchKind && matchText
         }
         if (!grouped) base.map { Triple(it.first, it.second, 1) }
@@ -313,6 +314,7 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(filter == 0, { filter = 0 }, { Text(stringResource(R.string.filter_all)) })
         FilterChip(filter == 1, { filter = 1 }, { Text(stringResource(R.string.missed)) })
+        FilterChip(filter == 4, { filter = 4 }, { Text(stringResource(R.string.agent)) })
         FilterChip(filter == 2, { filter = 2 }, { Text(stringResource(R.string.outgoing)) })
         FilterChip(filter == 3, { filter = 3 }, { Text(stringResource(R.string.incoming)) })
         FilterChip(grouped, { grouped = !grouped }, { Text(stringResource(R.string.filter_grouped)) })
@@ -320,19 +322,35 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
     if (filtered.isEmpty()) return Empty(R.string.no_calls)
     LazyColumn {
         items(filtered, { it.first.id }) { (item, name, count) ->
-            val missed = item.type == CallLog.Calls.MISSED_TYPE
-            val kind = stringResource(when (item.type) {
-                CallLog.Calls.MISSED_TYPE -> R.string.missed
-                CallLog.Calls.OUTGOING_TYPE -> R.string.outgoing
-                CallLog.Calls.BLOCKED_TYPE -> R.string.blocked
-                CallLog.Calls.REJECTED_TYPE -> R.string.declined
-                CallLog.Calls.VOICEMAIL_TYPE -> R.string.voicemail
-                else -> R.string.incoming
-            })
+            val missed = item.type == CallLog.Calls.MISSED_TYPE && item.agentEnding == null
+            val kind = when (val ending = item.agentEnding) {
+                dev.k80.noir.dialer.agent.Ending.MESSAGE -> stringResource(R.string.recent_agent_message)
+                dev.k80.noir.dialer.agent.Ending.SPAM -> stringResource(R.string.recent_agent_spam)
+                dev.k80.noir.dialer.agent.Ending.NOT_ME -> stringResource(R.string.recent_agent_not_me)
+                dev.k80.noir.dialer.agent.Ending.TAKEN -> stringResource(R.string.recent_agent_taken)
+                dev.k80.noir.dialer.agent.Ending.CARRIER -> stringResource(R.string.recent_agent_carrier)
+                dev.k80.noir.dialer.agent.Ending.SILENT,
+                dev.k80.noir.dialer.agent.Ending.TROUBLE -> stringResource(R.string.recent_agent_screened)
+                null -> stringResource(when (item.type) {
+                    CallLog.Calls.MISSED_TYPE -> R.string.missed
+                    CallLog.Calls.OUTGOING_TYPE -> R.string.outgoing
+                    CallLog.Calls.BLOCKED_TYPE -> R.string.blocked
+                    CallLog.Calls.REJECTED_TYPE -> R.string.declined
+                    CallLog.Calls.VOICEMAIL_TYPE -> R.string.voicemail
+                    else -> R.string.incoming
+                })
+            }
             val time = DateUtils.getRelativeTimeSpanString(item.at).toString()
             val simLabel = if (item.app.isEmpty() && item.account.isNotEmpty()) simLabels[item.account] else null
+            val shownNumber = item.number.takeIf { it.isNotEmpty() && it != name }
+            val area = if (shownNumber == null && item.number.isNotEmpty()) dev.k80.noir.dialer.rules.AreaCodes.lookup(item.number) else null
             val displayName = name.ifEmpty { stringResource(R.string.hidden_number) } + if (count > 1) " ($count)" else ""
-            Line(displayName, listOfNotNull(item.app.takeIf { it.isNotEmpty() }, simLabel, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "), missed, { if (item.number.isNotEmpty()) call(item.number) }) { if (item.number.isNotEmpty()) TextButton({ more(item.number) }) { Text(stringResource(R.string.more)) } }
+            Line(
+                displayName,
+                listOfNotNull(shownNumber, area, item.app.takeIf { it.isNotEmpty() }, simLabel, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "),
+                missed,
+                { if (item.number.isNotEmpty()) more(item.number) },
+            ) { if (item.number.isNotEmpty()) TextButton({ call(item.number) }) { Text(stringResource(R.string.call)) } }
         }
     }
 }

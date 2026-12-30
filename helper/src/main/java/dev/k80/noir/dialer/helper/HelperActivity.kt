@@ -62,8 +62,17 @@ class HelperActivity : ComponentActivity() {
         LaunchedEffect(Unit) { while (true) { state = withContext(Dispatchers.IO) { access.state() }; backup = BackupEar.active; microphone = BackupEar.allowed(this@HelperActivity); delay(1_500) } }
         Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
+                var tab by remember { mutableIntStateOf(0) }
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
                 Text(stringResource(R.string.experimental), color = MaterialTheme.colorScheme.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(tab == 0, { tab = 0 }, { Text(stringResource(R.string.tab_setup)) })
+                    FilterChip(tab == 1, { tab = 1 }, { Text(stringResource(R.string.tab_settings_about)) })
+                }
+                if (tab == 1) {
+                    SettingsAndAbout()
+                    return@Column
+                }
                 Text(stringResource(when (state) { 0 -> R.string.ready; 1 -> R.string.not_running; else -> R.string.not_allowed }))
                 if (state == 2) Button({ access.ask() }) { Text(stringResource(R.string.allow)) }
                 HorizontalDivider()
@@ -168,5 +177,103 @@ class HelperActivity : ComponentActivity() {
         val all = report + if (heard.isEmpty()) "" else "\nheard=$heard"
         SelectionContainer { Text(all, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton({ getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("NOIR", all)) }) { Text(stringResource(R.string.copy)) }
+    }
+
+    @Composable
+    private fun SettingsAndAbout() {
+        val dialerVersion = remember { HelperPrefs.dialerVersion(this@HelperActivity) }
+        val matched = dialerVersion != null && dialerVersion == BuildConfig.VERSION_NAME
+        var warmOnBoot by remember { mutableStateOf(HelperPrefs.warmOnBoot(this@HelperActivity)) }
+        var recoveryNotices by remember { mutableStateOf(HelperPrefs.recoveryNotices(this@HelperActivity)) }
+        var cacheStatus by remember { mutableStateOf("") }
+        var shownLicense by remember { mutableStateOf("") }
+
+        Text(stringResource(R.string.updates_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.updates_explainer), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            stringResource(
+                R.string.version_helper,
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = FontFamily.Monospace,
+        )
+        Text(
+            when {
+                dialerVersion == null -> stringResource(R.string.version_dialer_missing)
+                matched -> stringResource(R.string.version_dialer_matched, dialerVersion)
+                else -> stringResource(R.string.version_dialer_mismatch, dialerVersion, BuildConfig.VERSION_NAME)
+            },
+            color = when {
+                matched -> MaterialTheme.colorScheme.primary
+                dialerVersion == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> MaterialTheme.colorScheme.error
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Button(onClick = {
+            val openUpdates = Intent(HelperPrefs.DIALER_UPDATES_ACTION).setPackage(HelperPrefs.DIALER_PACKAGE)
+            val fallback = packageManager.getLaunchIntentForPackage(HelperPrefs.DIALER_PACKAGE)
+            runCatching { startActivity(openUpdates) }
+                .onFailure { fallback?.let { runCatching { startActivity(it) } } }
+        }, enabled = dialerVersion != null) {
+            Text(stringResource(R.string.updates_open_dialer))
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.setting_warm_on_boot), Modifier.weight(1f))
+            Switch(warmOnBoot, { desired ->
+                warmOnBoot = desired
+                HelperPrefs.setWarmOnBoot(this@HelperActivity, desired)
+            })
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.setting_recovery_notices), Modifier.weight(1f))
+            Switch(recoveryNotices, { desired ->
+                recoveryNotices = desired
+                HelperPrefs.setRecoveryNotices(this@HelperActivity, desired)
+                if (!desired) HelperRecoveryNotice(this@HelperActivity).clear()
+            })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                val removed = HelperPrefs.clearCache(this@HelperActivity)
+                cacheStatus = getString(R.string.cache_cleared, removed)
+            }) { Text(stringResource(R.string.setting_clear_cache)) }
+            OutlinedButton(onClick = {
+                runCatching {
+                    startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    )
+                }
+            }) { Text(stringResource(R.string.setting_notifications)) }
+        }
+        if (cacheStatus.isNotEmpty()) {
+            Text(cacheStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.about_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.about_privacy), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.about_licenses), style = MaterialTheme.typography.titleSmall)
+        val licenses = remember { assets.list("licenses").orEmpty().sorted() }
+        for (name in licenses) {
+            TextButton(onClick = { shownLicense = if (shownLicense == name) "" else name }) {
+                Text(name.removeSuffix(".txt"))
+            }
+            if (shownLicense == name) {
+                SelectionContainer {
+                    Text(
+                        remember(name) { assets.open("licenses/$name").bufferedReader().use { it.readText() } },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
     }
 }

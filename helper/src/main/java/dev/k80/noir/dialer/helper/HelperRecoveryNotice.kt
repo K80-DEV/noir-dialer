@@ -32,6 +32,7 @@ class HelperRecoveryNotice(private val context: Context) {
     }
 
     fun show() {
+        if (!HelperPrefs.recoveryNotices(context)) return
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return

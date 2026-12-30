@@ -45,4 +45,22 @@
     <string name="verdict_echo_unknown">Echo isolation: not measured</string>
     <string name="verdict_answer_ok">Other side heard (level %1$d)</string>
     <string name="verdict_answer_silent">Other side looked silent (level %1$d)</string>
+    <string name="tab_setup">Setup</string>
+    <string name="tab_settings_about">Settings / About</string>
+    <string name="updates_title">Updates</string>
+    <string name="updates_explainer">Helper stays completely offline (no INTERNET permission). Updates are fetched and verified by NOIR Dialer and installed together with it.</string>
+    <string name="version_helper">Helper: %1$s (code %2$d)</string>
+    <string name="version_dialer_matched">NOIR Dialer: %1$s (matched)</string>
+    <string name="version_dialer_mismatch">NOIR Dialer: %1$s (helper is %2$s — update both together)</string>
+    <string name="version_dialer_missing">NOIR Dialer is not installed.</string>
+    <string name="updates_open_dialer">Check updates in NOIR Dialer</string>
+    <string name="settings_title">Settings</string>
+    <string name="setting_warm_on_boot">Warm service on boot and update</string>
+    <string name="setting_recovery_notices">Recovery notifications</string>
+    <string name="setting_clear_cache">Clear cache</string>
+    <string name="setting_notifications">Notifications</string>
+    <string name="cache_cleared">Cleared %1$d cached file(s).</string>
+    <string name="about_title">About</string>
+    <string name="about_privacy">Offline and stateless: no INTERNET permission, no database, and IPC guarded by a signature-level permission shared only with NOIR Dialer.</string>
+    <string name="about_licenses">Open-source licenses</string>
 </resources>

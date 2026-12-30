@@ -9,6 +9,12 @@ class Recent(private val calls: () -> List<LoggedCall>, private val label: (Stri
     /** Asks the contacts only once for each number, because that is what takes long. */
     fun read(): List<Pair<LoggedCall, String>> {
         val names = HashMap<String, String>()
-        return calls().map { call -> call to call.name.ifEmpty { names.getOrPut(call.number) { label(call.number) ?: call.number } } }.also { last = it }
+        return calls().map { call ->
+            val resolved = call.name
+                .ifEmpty { names.getOrPut(call.number) { label(call.number).orEmpty() } }
+                .ifEmpty { call.agentName }
+                .ifEmpty { call.number }
+            call to resolved
+        }.also { last = it }
     }
 }
