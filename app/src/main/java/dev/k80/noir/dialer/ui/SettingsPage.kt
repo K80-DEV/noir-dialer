@@ -293,6 +293,14 @@ private fun BlockingPart(app: PhoneApp, change: Int, scope: CoroutineScope) {
 private fun CallingPart(app: PhoneApp) {
     val context = LocalContext.current
     val dialer = remember { Dialer(context) }
+    val systemBlocksUnavailable = stringResource(R.string.system_blocks_unavailable)
+    val systemBlocksImported = stringResource(R.string.system_blocks_imported)
+    val ruleAllowed = stringResource(R.string.rule_tester_allowed)
+    val ruleBlocked = stringResource(R.string.rule_tester_blocked)
+    val ruleSpam = stringResource(R.string.rule_tester_spam)
+    val ruleNormal = stringResource(R.string.rule_tester_normal)
+    val syncRequested = stringResource(R.string.contacts_sync_requested)
+    val syncNoAccount = stringResource(R.string.contacts_sync_no_account)
     var accounts by remember { mutableStateOf(dialer.accounts()) }
     var showForwarding by rememberSaveable { mutableStateOf(false) }
 
@@ -500,8 +508,8 @@ private fun CallingPart(app: PhoneApp) {
                     }
                     count
                 }.getOrDefault(-1)
-                blockImportResult = if (imported < 0) context.getString(R.string.system_blocks_unavailable)
-                else context.getString(R.string.system_blocks_imported, imported)
+                blockImportResult = if (imported < 0) systemBlocksUnavailable
+                else systemBlocksImported.format(imported)
             }
         }) { Text(stringResource(R.string.import_system_blocks)) }
     }
@@ -610,10 +618,10 @@ private fun CallingPart(app: PhoneApp) {
                         }
                     }
                     testResult = when {
-                        clean in allowed -> context.getString(R.string.rule_tester_allowed)
-                        matched -> context.getString(R.string.rule_tester_blocked)
-                        app.spam.lists(clean) -> context.getString(R.string.rule_tester_spam)
-                        else -> context.getString(R.string.rule_tester_normal)
+                        clean in allowed -> ruleAllowed
+                        matched -> ruleBlocked
+                        app.spam.lists(clean) -> ruleSpam
+                        else -> ruleNormal
                     }
                 }
             }) { Text(stringResource(R.string.rule_tester_run)) }
@@ -651,8 +659,8 @@ private fun CallingPart(app: PhoneApp) {
             if (desired) {
                 val requested = dev.k80.noir.dialer.data.ContactsSync.syncNow(context, onlyGoogle = true)
                 lastSync = dev.k80.noir.dialer.data.ContactsSync.lastSyncLabel(context)
-                syncStatus = if (requested > 0 || changed > 0) context.getString(R.string.contacts_sync_requested, requested)
-                    else context.getString(R.string.contacts_sync_no_account)
+                syncStatus = if (requested > 0 || changed > 0) syncRequested.format(requested)
+                    else syncNoAccount
             } else {
                 syncStatus = ""
             }
@@ -666,8 +674,8 @@ private fun CallingPart(app: PhoneApp) {
         OutlinedButton(onClick = {
             val requested = dev.k80.noir.dialer.data.ContactsSync.syncNow(context, onlyGoogle = false)
             lastSync = dev.k80.noir.dialer.data.ContactsSync.lastSyncLabel(context)
-            syncStatus = if (requested > 0) context.getString(R.string.contacts_sync_requested, requested)
-                else context.getString(R.string.contacts_sync_no_account)
+            syncStatus = if (requested > 0) syncRequested.format(requested)
+                else syncNoAccount
         }) { Text(stringResource(R.string.contacts_sync_now)) }
         TextButton(onClick = { dev.k80.noir.dialer.data.ContactsSync.openSyncSettings(context) }) {
             Text(stringResource(R.string.contacts_sync_settings))
