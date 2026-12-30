@@ -121,7 +121,7 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
         val title = name.ifBlank { number }
         val open = PendingIntent.getActivity(
             context, number.hashCode(),
-            Intent(context, dev.k80.noir.dialer.ui.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val callback = PendingIntent.getActivity(

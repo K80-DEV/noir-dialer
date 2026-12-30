@@ -1,6 +1,7 @@
 package dev.k80.noir.dialer.ui
 
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -128,6 +129,7 @@ private fun AddNumber(title: Int, add: (String) -> Unit) {
 
 @Composable
 private fun RecordingPart(app: PhoneApp) {
+    val context = LocalContext.current
     var checkTick by remember { mutableIntStateOf(0) }
     val state by produceState<HelperLink.State?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.state() } }
     val agentAudio by produceState<Int?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.agentState() } }
@@ -199,7 +201,6 @@ private fun RecordingPart(app: PhoneApp) {
     Switched(app, R.string.incoming_calls, Settings.RECORD_IN, true)
     Switched(app, R.string.outgoing_calls, Settings.RECORD_OUT, true)
     Switched(app, R.string.app_calls, Settings.RECORD_APPS)
-    val context = LocalContext.current
     if (remember { !AppCallListener.allowed(context) }) OutlinedButton({ runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }) { Text(stringResource(R.string.app_calls_allow)) }
     Text(stringResource(R.string.app_calls_allow_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(stringResource(R.string.app_calls_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

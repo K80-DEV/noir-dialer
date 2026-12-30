@@ -491,7 +491,6 @@
     <string name="dialer_update_helper_install">Download &amp; install helper update</string>
     <string name="dialer_update_skip">Skip %1$s</string>
     <string name="missed_call_notice_title">Missed call</string>
-    <string name="call_back">Call back</string>
     <string name="paste_number">Paste %1$s</string>
     <string name="sim_ringtone">Tone</string>
     <string name="tile_screening">Agent screening</string>
