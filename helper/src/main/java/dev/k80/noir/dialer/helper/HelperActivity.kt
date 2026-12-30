@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class HelperActivity : ComponentActivity() {
-    private val access by lazy { SoundAccess(this) }
+    private val access by lazy { SoundAccess(this, "sound_test") }
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {

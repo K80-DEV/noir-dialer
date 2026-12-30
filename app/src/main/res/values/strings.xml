@@ -398,4 +398,7 @@
     <string name="dialer_update_allow_install">Allow NOIR Dialer to install apps, then tap Download and install again.</string>
     <string name="dialer_update_installer">Confirm the update in the Android installer.</string>
     <string name="dialer_update_failed">The update could not be completed.</string>
+    <string name="agent_helper_manager_unreachable">The dialer helper could not reach Shizuku or Shevery. Open NOIR Dialer Helper and check its status.</string>
+    <string name="agent_helper_permission">Allow NOIR Dialer Helper in Shizuku or Shevery before the agent can answer.</string>
+    <string name="agent_helper_audio_unavailable">The dialer helper could not start its call-audio service. The agent could not take this call.</string>
 </resources>

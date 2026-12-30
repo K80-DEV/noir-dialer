@@ -13,6 +13,7 @@ import dev.k80.noir.dialer.data.Settings
 import dev.k80.noir.dialer.data.Talk
 import dev.k80.noir.dialer.link.IPhoneHelper
 import dev.k80.noir.dialer.link.M4aFile
+import dev.k80.noir.dialer.record.AppLink
 import dev.k80.noir.dialer.record.HelperLink
 import dev.k80.noir.dialer.rules.AgentAccess
 import dev.k80.noir.dialer.rules.Plan
@@ -138,15 +139,23 @@ class CallAgent(private val context: Context) {
     /** Whether the agent could answer now. Throws what is missing. */
     private suspend fun ready(): Ready {
         fun no(text: Int, vararg what: Any): Nothing = throw NotReady(context.getString(text, *what))
-        when (helper.state()) {
-            HelperLink.State.READY -> Unit
-            HelperLink.State.MISSING -> no(R.string.helper_missing)
-            HelperLink.State.FOREIGN -> no(R.string.helper_foreign)
-            HelperLink.State.NOT_RUNNING, HelperLink.State.NOT_ALLOWED -> no(R.string.record_no_access)
-            HelperLink.State.SILENT -> no(R.string.record_no_answer)
+        when (helper.trouble()) {
+            AppLink.Trouble.MISSING -> no(R.string.helper_missing)
+            AppLink.Trouble.FOREIGN -> no(R.string.helper_foreign)
+            null -> Unit
         }
         val ear = helper.connect() ?: no(R.string.record_no_answer)
-        if ((helper.ask(3) { ear.version() } ?: 0) < 3) no(R.string.helper_old)
+        val version = withTimeoutOrNull(3_000) { helper.wait { ear.version() } } ?: no(R.string.record_no_answer)
+        if (version < 3) no(R.string.helper_old)
+        val access = withTimeoutOrNull(11_000) {
+            helper.wait { if (version >= 4) ear.agentAccess() else ear.state() }
+        } ?: no(R.string.agent_helper_audio_unavailable)
+        when (access) {
+            0 -> Unit
+            1 -> no(R.string.agent_helper_manager_unreachable)
+            2 -> no(R.string.agent_helper_permission)
+            else -> no(R.string.agent_helper_audio_unavailable)
+        }
         val talk = noir.connect(8_000) ?: no(R.string.noir_missing)
         val info = withTimeoutOrNull(15_000) { noir.info(talk) } ?: no(R.string.noir_silent)
         if (info.missing.isNotEmpty()) no(R.string.noir_incomplete, info.missing.joinToString())
@@ -167,8 +176,13 @@ class CallAgent(private val context: Context) {
         if (now(call.id) == null) return
         if (app.settings.on(Settings.AGENT_MUTE, true)) Calls.mute(true)
         // The path into the call opens a moment after the call itself.
-        var open = false
-        for (attempt in 1..10) { open = helper.wait { ready.helper.canTalk() }; if (open) break; delay(300) }
+        val open = withTimeoutOrNull(4_000) {
+            repeat(10) {
+                if (helper.wait { ready.helper.canTalk() }) return@withTimeoutOrNull true
+                delay(300)
+            }
+            false
+        } == true
         if (!open) throw IOException(context.getString(R.string.agent_no_line))
 
         val known = app.people.label(call.number)

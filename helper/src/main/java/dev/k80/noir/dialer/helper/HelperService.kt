@@ -21,8 +21,12 @@ class HelperService : Service() {
     private var run: Run? = null
 
     override fun onBind(intent: Intent): IBinder = object : IPhoneHelper.Stub() {
-        override fun version() = 3
-        override fun state() = access.state().let { if (it != 0 && BackupEar.ready(this@HelperService)) 0 else it }
+        override fun version() = 4
+        override fun agentAccess(): Int {
+            val status = access.awaitManager()
+            return if (status != 0) status else if (access.connect() == null) 3 else 0
+        }
+        override fun state() = access.awaitManager().let { if (it != 0 && BackupEar.ready(this@HelperService)) 0 else it }
         override fun record(id: String, file: ParcelFileDescriptor, wav: Boolean, rate: Int, gain: Int) = begin(id, file, wav, rate, gain)
         override fun stop(id: String) = finish(id)
         override fun canTalk() = runCatching { access.connect()?.look().orEmpty().lineSequence().any { it == "path=true" } }.getOrDefault(false)
@@ -30,8 +34,8 @@ class HelperService : Service() {
             // Only the other side. The agent must not answer its own voice.
             runCatching { access.connect()?.listen(it, MediaRecorder.AudioSource.VOICE_DOWNLINK, rate) }.fold({ it ?: getString(R.string.no_access) }, { it.message ?: "?" })
         }
-        override fun stopSpeaking() { runCatching { access.connect()?.stopSpeaking() } }
-        override fun stopListening() { runCatching { access.connect()?.stopListening() } }
+        override fun stopSpeaking() { runCatching { access.connected()?.stopSpeaking() } }
+        override fun stopListening() { runCatching { access.connected()?.stopListening() } }
         override fun speak(pipe: ParcelFileDescriptor, rate: Int) = pipe.use {
             runCatching { access.connect()?.speak(it, rate) }.fold({ it ?: getString(R.string.no_access) }, { it.message ?: "?" })
         }
@@ -43,7 +47,7 @@ class HelperService : Service() {
         if (run?.worker?.isAlive == true) return no(getString(R.string.busy))
         if (rate !in 8_000..48_000) return no(getString(R.string.no_access))
         val (sound, made) = try {
-            if (access.state() == 0) shell(id, rate) else backup(id, rate)
+            if (access.awaitManager() == 0) shell(id, rate) else backup(id, rate)
         } catch (wrong: Exception) {
             return no(wrong.message ?: "?")
         }

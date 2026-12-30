@@ -10,9 +10,9 @@ import java.util.concurrent.TimeUnit
 import rikka.shizuku.Shizuku
 
 /** The way to the sound of a call: Shizuku, or an app such as Shevery that speaks the same language. Never call connect on the main thread. */
-class SoundAccess(context: Context) {
+class SoundAccess(context: Context, serviceName: String = "sound") {
     private val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, CallSoundService::class.java.name))
-        .daemon(false).processNameSuffix("sound").tag("sound").version(BuildConfig.VERSION_CODE)
+        .daemon(false).processNameSuffix(serviceName).tag(serviceName).version(BuildConfig.VERSION_CODE)
     private var link: ServiceConnection? = null
     private var open: ICallSound? = null
 
@@ -27,9 +27,22 @@ class SoundAccess(context: Context) {
 
     fun ask() { if (state() == 2) runCatching { Shizuku.requestPermission(1) } }
 
+    /** On a cold process start, the provider can deliver the binder after Telecom binds the helper. */
+    fun awaitManager(): Int {
+        repeat(6) {
+            val status = state()
+            if (status != 1) return status
+            Thread.sleep(150)
+        }
+        return state()
+    }
+
+    @Synchronized
+    fun connected(): ICallSound? = open?.takeIf { it.asBinder().pingBinder() }
+
     @Synchronized
     fun connect(): ICallSound? {
-        open?.takeIf { it.asBinder().pingBinder() }?.let { return it }
+        connected()?.let { return it }
         if (state() != 0) return null
         release()
         val answer = CompletableFuture<ICallSound?>()
@@ -39,6 +52,7 @@ class SoundAccess(context: Context) {
         }
         link = made
         open = runCatching { Shizuku.bindUserService(args, made); answer.get(8, TimeUnit.SECONDS) }.getOrNull()
+        if (open == null) release()
         return open
     }
 

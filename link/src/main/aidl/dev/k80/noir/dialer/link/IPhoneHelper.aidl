@@ -23,4 +23,7 @@ interface IPhoneHelper {
     // Since version 3:
     /** Falls silent at once, because the other side has begun to speak. */
     void stopSpeaking() = 9;
+    // Since version 4:
+    /** Agent audio readiness: 0 ready, 1 manager unavailable, 2 permission denied, 3 user service unavailable. */
+    int agentAccess() = 10;
 }
