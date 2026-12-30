@@ -105,8 +105,8 @@ fun CallScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(status(call), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                 val callContext = LocalContext.current
-                val simLabel = remember(call.id, call.call.details.accountHandle) {
-                    Dialer(callContext).labelFor(call.call.details.accountHandle, onlyWhenMultiple = false)
+                val simLabel = remember(call.id, call.call.details?.accountHandle) {
+                    Dialer(callContext).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = false)
                 }
                 if (!simLabel.isNullOrBlank()) {
                     Text(

@@ -51,7 +51,7 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
         val title = call.name.ifEmpty { context.getString(R.string.hidden_number) }
         val waiting = call.ringing && Calls.all.value.any { it.id != call.id && it.state == Call.STATE_ACTIVE }
         // During another call Android plays its own soft tone.
-        val simLabel = runCatching { Dialer(context).labelFor(call.call.details.accountHandle, onlyWhenMultiple = true) }.getOrNull()
+        val simLabel = runCatching { Dialer(context).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = true) }.getOrNull()
         val stateText = context.getString(if (call.ringing) R.string.incoming_call else R.string.ongoing_call)
         val contentText = if (simLabel.isNullOrBlank()) stateText else "$stateText · $simLabel"
         val notice = Notification.Builder(context, if (!call.ringing || waiting) ONGOING else if (call.silent) SILENT else RINGING)
