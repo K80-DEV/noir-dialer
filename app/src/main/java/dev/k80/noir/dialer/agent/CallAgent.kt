@@ -110,9 +110,9 @@ class CallAgent(private val context: Context) {
                 noir.release()
             }
         }
-        return "$helperLine
+        return """$helperLine
 $noirLine
-Total: ${System.currentTimeMillis() - startAll} ms"
+Total: ${System.currentTimeMillis() - startAll} ms"""
     }
 
     /** For a call that has just begun to ring. True if it should stay silent for now. */
