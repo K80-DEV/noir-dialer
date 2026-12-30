@@ -62,6 +62,36 @@ class DialerUpdatesTest {
         assertEquals(0L, plain?.helperBytes)
         assertNull(plain?.helperSha256)
     }
+    @Test fun fallbackLanesReadTagAndDigestFromGithubPages() {
+        assertEquals("v0.6.0.1", DialerUpdates.tagFromLatestUrl("https://github.com/K80-DEV/noir-dialer/releases/tag/v0.6.0.1"))
+        assertNull(DialerUpdates.tagFromLatestUrl("https://github.com/K80-DEV/noir-dialer/releases"))
+        val atom = "<feed><entry><id>a</id><title>v0.7.0-rc1</title></entry><entry><title>v0.6.0.1</title></entry></feed>"
+        assertEquals("v0.7.0-rc1", DialerUpdates.newestAtomTag(atom))
+        assertEquals("9b26245fe8328f9cd0405d53f2e4fae1da18d4b9bdfe6d6ebbdcf6e9d87be1e0",
+            DialerUpdates.digestFromAssetsRow(fragment, "NOIR-Dialer-v0.6.0.1.apk"))
+        assertEquals("c4b9b3024cecda67923b523ac39b200cda6d7e20e65e2a1c2ca97b345dd3d87a",
+            DialerUpdates.digestFromAssetsRow(fragment, "NOIR-Dialer-Helper-v0.6.0.1.apk"))
+        assertNull(DialerUpdates.digestFromAssetsRow(fragment, "NOIR-Dialer-v0.6.0.2.apk"))
+    }
+
+    @Test fun fallbackReleaseMatchesApiShapeWithoutExactSizes() {
+        val release = DialerUpdates.fallbackRelease("v0.6.0.1", fragment, "0.6.0")
+        assertNotNull(release)
+        assertEquals("NOIR-Dialer-v0.6.0.1.apk", release!!.name)
+        assertEquals(0L, release.bytes)
+        assertEquals("9b26245fe8328f9cd0405d53f2e4fae1da18d4b9bdfe6d6ebbdcf6e9d87be1e0", release.sha256)
+        assertEquals("NOIR-Dialer-Helper-v0.6.0.1.apk", release.helperAsset)
+        assertEquals("c4b9b3024cecda67923b523ac39b200cda6d7e20e65e2a1c2ca97b345dd3d87a", release.helperSha256)
+        assertNull(DialerUpdates.fallbackRelease("v0.6.0", fragment, "0.6.0"))
+        assertNull(DialerUpdates.fallbackRelease("v0.5.9", fragment, "0.6.0"))
+    }
+
+    private val fragment = """
+        <li><a href="/K80-DEV/noir-dialer/releases/download/v0.6.0.1/NOIR-Dialer-v0.6.0.1.apk">d</a>
+        <button value="sha256:9B26245FE8328F9CD0405D53F2E4FAE1DA18D4B9BDFE6D6EBBDCF6E9D87BE1E0"></li>
+        <li><a href="/K80-DEV/noir-dialer/releases/download/v0.6.0.1/NOIR-Dialer-Helper-v0.6.0.1.apk">h</a>
+        <button value="sha256:c4b9b3024cecda67923b523ac39b200cda6d7e20e65e2a1c2ca97b345dd3d87a"></li>
+    """
     private fun release(tag: String, vararg assets: String) = JSONObject()
         .put("tag_name", tag)
         .put("assets", JSONArray(assets.map { JSONObject().put("name", it).put("state", "uploaded").put("size", 128) }))

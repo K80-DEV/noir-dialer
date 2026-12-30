@@ -15,11 +15,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 internal object DialerUpdates {
     private const val RELEASES = "https://api.github.com/repos/K80-DEV/noir-dialer/releases/latest"
     private const val RELEASES_LIST = "https://api.github.com/repos/K80-DEV/noir-dialer/releases?per_page=10"
+    private const val LATEST_WEB = "https://github.com/K80-DEV/noir-dialer/releases/latest"
+    private const val ATOM_FEED = "https://github.com/K80-DEV/noir-dialer/releases.atom"
+    private const val ASSETS_WEB = "https://github.com/K80-DEV/noir-dialer/releases/expanded_assets/"
     private const val DOWNLOADS = "https://github.com/K80-DEV/noir-dialer/releases/download"
     private const val JOB_ID = 527150
     private const val MAX_APK_BYTES = 150L * 1024 * 1024
@@ -61,6 +65,8 @@ internal object DialerUpdates {
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful && response.request.url.isHttps) { "Could not download the helper APK." }
                 val body = checkNotNull(response.body)
+                val cap = if (release.helperBytes > 0) release.helperBytes else MAX_APK_BYTES
+                val expected = if (release.helperBytes > 0) release.helperBytes else body.contentLength().takeIf { it > 0 }
                 body.byteStream().use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -69,17 +75,18 @@ internal object DialerUpdates {
                             val count = input.read(buffer)
                             if (count < 0) break
                             received += count
-                            check(received <= release.helperBytes) { "Helper APK is larger than the release listing." }
+                            check(received <= cap) { "Helper APK is larger than the release listing." }
                             hasher.update(buffer, 0, count)
                             output.write(buffer, 0, count)
-                            _progress.value = DownloadProgress(received, release.helperBytes, running = true)
+                            _progress.value = DownloadProgress(received, expected ?: 0L, running = true)
                         }
-                        check(received == release.helperBytes) { "Helper download was incomplete." }
+                        if (expected != null) check(received == expected) { "Helper download was incomplete." }
                     }
                 }
             }
             val actual = hasher.digest().joinToString("") { "%02x".format(it) }
-            check(actual == release.helperSha256) { "Helper checksum did not match the release listing." }
+            val helperDigest = checkNotNull(release.helperSha256) { "The release listing did not provide the helper checksum." }
+            check(actual == helperDigest) { "Helper checksum did not match the release listing." }
             verifyHelper(context, release, partial)
             val file = File(folder, name)
             if (file.exists()) file.delete()
@@ -145,10 +152,23 @@ internal object DialerUpdates {
     }
 
     fun check(allowPrerelease: Boolean = false): Release? {
+        return try {
+            checkViaApi(allowPrerelease)
+        } catch (api: Exception) {
+            // The API lane is rate-limited (HTTP 403/429) or unreachable. The github.com
+            // pages serve the same release data and are not API-rate-limited, so the
+            // update carries forward instead of failing in the user's face.
+            val fallback = runCatching { checkViaWeb(allowPrerelease) }
+            if (fallback.isSuccess) return fallback.getOrNull()
+            error("Update check failed (${api.message}); the github.com fallback also failed (${fallback.exceptionOrNull()?.message}).")
+        }
+    }
+
+    private fun checkViaApi(allowPrerelease: Boolean): Release? {
         val url = if (allowPrerelease) RELEASES_LIST else RELEASES
         val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json").build()
         return checker.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "GitHub update check failed (HTTP ${response.code})." }
+            if (!response.isSuccessful) error("${laneFailureNote(response)} (HTTP ${response.code}).")
             val source = checkNotNull(response.body).source()
             check(!source.request(MAX_METADATA_BYTES + 1)) { "GitHub returned an oversized release listing." }
             val body = source.readUtf8()
@@ -163,6 +183,67 @@ internal object DialerUpdates {
         }
     }
 
+    /** Says when GitHub rate-limits the network, instead of a bare HTTP code. */
+    private fun laneFailureNote(response: Response): String {
+        if (response.code != 403 && response.code != 429) return "GitHub update check failed"
+        val reset = response.headers["X-RateLimit-Reset"]?.toLongOrNull()?.let { epoch ->
+            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, java.util.Locale.US).format(java.util.Date(epoch * 1000))
+        }
+        return if (reset != null) "GitHub is rate-limiting this network until about $reset" else "GitHub is rate-limiting this network"
+    }
+
+    /** The github.com pages: the latest-release redirect and the asset listing carry the same data. */
+    private fun checkViaWeb(allowPrerelease: Boolean): Release? {
+        val tag = if (allowPrerelease) {
+            newestAtomTag(fetchText(ATOM_FEED)) ?: return null
+        } else {
+            checker.newCall(Request.Builder().url(LATEST_WEB).build()).execute().use { response ->
+                check(response.isSuccessful) { "The github.com latest-release page failed (HTTP ${response.code})." }
+                tagFromLatestUrl(response.request.url.toString()) ?: error("Unexpected latest-release redirect: ${response.request.url}")
+            }
+        }
+        return fallbackRelease(tag, fetchText("$ASSETS_WEB$tag"), BuildConfig.VERSION_NAME)
+    }
+
+    private fun fetchText(url: String): String =
+        checker.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            check(response.isSuccessful) { "github.com returned HTTP ${response.code} for the update fallback." }
+            val source = checkNotNull(response.body).source()
+            check(!source.request(MAX_METADATA_BYTES + 1)) { "github.com returned an oversized fallback listing." }
+            source.readUtf8()
+        }
+
+    /** The release tag from a github.com/releases/latest redirect target. */
+    internal fun tagFromLatestUrl(url: String): String? =
+        Regex("/releases/tag/([^/?#]+)").find(url)?.groupValues?.get(1)
+
+    /** The newest entry's tag from the releases atom feed; entries are newest-first. */
+    internal fun newestAtomTag(atom: String): String? =
+        Regex("<entry>.*?</entry>", RegexOption.DOT_MATCHES_ALL).find(atom)?.value
+            ?.let { Regex("<title>([^<]+)</title>").find(it)?.groupValues?.get(1) }?.trim()
+
+    /** The SHA-256 the release page shows for one asset, or null when the listing has none. */
+    internal fun digestFromAssetsRow(fragment: String, assetName: String): String? =
+        fragment.split("<li").firstOrNull { it.contains("/releases/download/") && it.contains("/$assetName\"") }
+            ?.let { Regex("value=\"sha256:([0-9a-fA-F]{64})\"").find(it)?.groupValues?.get(1)?.lowercase() }
+
+    /**
+     * The same [Release] the API lane builds, from the web asset listing. Exact sizes are not
+     * shown there, so bytes stay 0: downloads verify against the response Content-Length and
+     * the SHA-256, which is the anchor that matters.
+     */
+    internal fun fallbackRelease(tag: String, fragment: String, installed: String): Release? {
+        val next = versionParts(tag) ?: error("Unsupported release version format.")
+        val current = versionParts(installed) ?: error("Unsupported installed version format.")
+        val width = maxOf(next.size, current.size)
+        val order = (0 until width).map { i -> (next.getOrNull(i) ?: 0).compareTo(current.getOrNull(i) ?: 0) }
+        if ((order.firstOrNull { it != 0 } ?: 0) <= 0) return null
+        val name = "NOIR-Dialer-$tag.apk"
+        val helperName = "NOIR-Dialer-Helper-$tag.apk"
+        return Release(tag, name, 0L, digestFromAssetsRow(fragment, name), "",
+            if (fragment.contains("/$helperName\"")) helperName else null, 0L, digestFromAssetsRow(fragment, helperName))
+    }
+
     @Synchronized
     fun download(context: Context, release: Release): File {
         val folder = File(context.cacheDir, "updates/ready").apply { mkdirs() }
@@ -175,6 +256,8 @@ internal object DialerUpdates {
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful && response.request.url.isHttps) { "Could not download the release APK." }
                 val body = checkNotNull(response.body)
+                val cap = if (release.bytes > 0) release.bytes else MAX_APK_BYTES
+                val expected = if (release.bytes > 0) release.bytes else body.contentLength().takeIf { it > 0 }
                 body.byteStream().use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -183,12 +266,12 @@ internal object DialerUpdates {
                             val count = input.read(buffer)
                             if (count < 0) break
                             received += count
-                            check(received <= release.bytes) { "APK is larger than the release listing." }
+                            check(received <= cap) { "APK is larger than the release listing." }
                             hasher?.update(buffer, 0, count)
                             output.write(buffer, 0, count)
-                            _progress.value = DownloadProgress(received, release.bytes, running = true)
+                            _progress.value = DownloadProgress(received, expected ?: 0L, running = true)
                         }
-                        check(received == release.bytes) { "APK download was incomplete." }
+                        if (expected != null) check(received == expected) { "APK download was incomplete." }
                     }
                 }
             }
