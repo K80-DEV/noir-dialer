@@ -26,4 +26,7 @@ interface IPhoneHelper {
     // Since version 4:
     /** Agent audio readiness: 0 ready, 1 manager unavailable, 2 permission denied, 3 user service unavailable. */
     int agentAccess() = 10;
+    // Since version 5:
+    /** Replaces this helper with an APK the dialer already checked. Answers "" or what went wrong. */
+    String installUpdate(in ParcelFileDescriptor apk, String sha256, long versionCode) = 11;
 }

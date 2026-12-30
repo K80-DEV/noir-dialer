@@ -3,6 +3,8 @@ package dev.k80.noir.dialer.ui
 import android.content.Intent
 import android.content.ClipData
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.k80.noir.dialer.BuildConfig
 import dev.k80.noir.dialer.R
+import java.io.File
 
 /** Parts of other people, with their licences. The names stay as they are in every language. */
 internal val CREDITS = listOf(
@@ -64,12 +67,41 @@ private fun UpdateOptions() {
     val allowInstallText = stringResource(R.string.dialer_update_allow_install)
     val downloadingText = stringResource(R.string.dialer_update_downloading)
     val installerText = stringResource(R.string.dialer_update_installer)
+    val helperFirstText = stringResource(R.string.dialer_update_helper_first)
+    val helperInstallerText = stringResource(R.string.dialer_update_helper_installer)
+    val helperSilentText = stringResource(R.string.dialer_update_helper_silent)
+    val helperNotUpdatedText = stringResource(R.string.dialer_update_helper_not_updated)
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(DialerUpdates.enabled(context)) }
     var includePre by remember { mutableStateOf(DialerUpdates.includePrereleases(context)) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var release by remember { mutableStateOf<DialerUpdates.Release?>(null) }
+    var pendingDialer by remember { mutableStateOf<File?>(null) }
+    var pendingHelper by remember { mutableStateOf(0L) }
+
+    fun installIntent(file: File): Intent {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(file.name, uri) }
+    }
+
+    // The helper goes first. When it installed itself or the user confirmed it, the dialer follows.
+    val helperInstaller = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val dialer = pendingDialer
+        val helper = pendingHelper
+        pendingDialer = null
+        pendingHelper = 0
+        when {
+            dialer != null && DialerUpdates.installedHelperCode(context) >= helper -> {
+                status = installerText
+                context.startActivity(installIntent(dialer))
+            }
+            dialer != null -> status = helperNotUpdatedText
+            helper > 0 -> status = if (DialerUpdates.installedHelperCode(context) >= helper) helperSilentText else failedText
+        }
+    }
     Title(R.string.dialer_updates)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.dialer_update_automatic), androidx.compose.ui.Modifier.weight(1f))
@@ -120,13 +152,25 @@ private fun UpdateOptions() {
                 status = downloadingText
                 scope.launch {
                     try {
-                        val file = withContext(Dispatchers.IO) { DialerUpdates.downloadHelper(context, found.tag, found.helperAsset) }
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                        val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        install.clipData = ClipData.newRawUri(file.name, uri)
-                        context.startActivity(install)
-                        status = installerText
+                        val (file, version) = withContext(Dispatchers.IO) { DialerUpdates.downloadHelper(context, found) }
+                        if (version > DialerUpdates.installedHelperCode(context)) {
+                            status = helperFirstText
+                            if (DialerUpdates.silentHelperUpdate(context, found, file, version)) {
+                                status = helperSilentText
+                            } else if (context.packageManager.canRequestPackageInstalls()) {
+                                pendingHelper = version
+                                helperInstaller.launch(installIntent(file))
+                                status = helperInstallerText
+                            } else {
+                                status = allowInstallText
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.fromParts("package", context.packageName, null)))
+                                }.onFailure { status = failedText }
+                            }
+                        } else {
+                            status = currentText
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -156,12 +200,25 @@ private fun UpdateOptions() {
             scope.launch {
                 try {
                     val file = withContext(Dispatchers.IO) { DialerUpdates.download(context, found) }
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                    val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    install.clipData = ClipData.newRawUri(file.name, uri)
-                    context.startActivity(install)
+                    if (found.helperAsset != null) {
+                        val (helperFile, helperVersion) = withContext(Dispatchers.IO) { DialerUpdates.downloadHelper(context, found) }
+                        if (helperVersion > DialerUpdates.installedHelperCode(context)) {
+                            status = helperFirstText
+                            if (DialerUpdates.silentHelperUpdate(context, found, helperFile, helperVersion)) {
+                                status = helperSilentText
+                            } else {
+                                // The helper is too old to replace itself, or Shevery and Shizuku are out:
+                                // the Android installer confirms it, and the dialer follows its result.
+                                pendingDialer = file
+                                pendingHelper = helperVersion
+                                helperInstaller.launch(installIntent(helperFile))
+                                status = helperInstallerText
+                                return@launch
+                            }
+                        }
+                    }
                     status = installerText
+                    context.startActivity(installIntent(file))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {

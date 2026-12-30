@@ -397,6 +397,10 @@
     <string name="dialer_update_downloading">Downloading and verifying the APK…</string>
     <string name="dialer_update_allow_install">Allow NOIR Dialer to install apps, then tap Download and install again.</string>
     <string name="dialer_update_installer">Confirm the update in the Android installer.</string>
+    <string name="dialer_update_helper_first">Updating the helper first…</string>
+    <string name="dialer_update_helper_installer">Confirm the helper update in the Android installer.</string>
+    <string name="dialer_update_helper_silent">The helper updated itself.</string>
+    <string name="dialer_update_helper_not_updated">The helper was not updated, so the dialer update waits. Update the helper first.</string>
     <string name="dialer_update_failed">The update could not be completed.</string>
     <string name="agent_helper_manager_unreachable">The dialer helper could not reach Shizuku or Shevery. Open NOIR Dialer Helper and check its status.</string>
     <string name="agent_helper_permission">Allow NOIR Dialer Helper in Shizuku or Shevery before the agent can answer.</string>

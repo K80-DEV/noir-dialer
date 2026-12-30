@@ -38,7 +38,7 @@ class HelperService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder = object : IPhoneHelper.Stub() {
-        override fun version() = 4
+        override fun version() = 5
         override fun agentAccess(): Int {
             val status = access.awaitManager()
             return if (status != 0) status else if (access.connect() == null) 3 else 0
@@ -57,6 +57,9 @@ class HelperService : Service() {
         override fun speak(pipe: ParcelFileDescriptor, rate: Int) = pipe.use {
             runCatching { access.connect()?.speak(it, rate) }.fold({ it ?: getString(R.string.no_access) }, { it.message ?: "?" })
         }
+        override fun installUpdate(apk: ParcelFileDescriptor, sha256: String, versionCode: Long): String =
+            runCatching { UpdateInstaller.install(this@HelperService, access, apk, sha256, versionCode) }
+                .getOrElse { it.message ?: "?" }
     }
 
     @Synchronized

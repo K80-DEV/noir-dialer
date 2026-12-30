@@ -46,6 +46,22 @@ class DialerUpdatesTest {
         }
     }
 
+    @Test fun readsHelperAssetSizeAndDigest() {
+        val metadata = JSONObject().put("tag_name", "v0.5.9")
+            .put("assets", JSONArray(listOf(
+                JSONObject().put("name", "NOIR-Dialer-v0.5.9.apk").put("state", "uploaded").put("size", 128),
+                JSONObject().put("name", "NOIR-Dialer-Helper-v0.5.9.apk").put("state", "uploaded").put("size", 64).put("digest", "sha256:ABCDEF"),
+            )))
+        val found = DialerUpdates.parseRelease(metadata, "0.5.8")
+        assertEquals("NOIR-Dialer-Helper-v0.5.9.apk", found?.helperAsset)
+        assertEquals(64L, found?.helperBytes)
+        assertEquals("abcdef", found?.helperSha256)
+        // A release without the helper simply has none.
+        val plain = DialerUpdates.parseRelease(release("v0.5.9", "NOIR-Dialer-v0.5.9.apk"), "0.5.8")
+        assertNull(plain?.helperAsset)
+        assertEquals(0L, plain?.helperBytes)
+        assertNull(plain?.helperSha256)
+    }
     private fun release(tag: String, vararg assets: String) = JSONObject()
         .put("tag_name", tag)
         .put("assets", JSONArray(assets.map { JSONObject().put("name", it).put("state", "uploaded").put("size", 128) }))

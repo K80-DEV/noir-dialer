@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -93,6 +94,11 @@ class SoundAccess(
     }.getOrDefault(1)
 
     fun ask() { if (state() == 2) runCatching { Shizuku.requestPermission(1) } }
+    /** Lets the shell put a checked APK in place. Answers "" or what went wrong. */
+    fun installUpdate(apk: ParcelFileDescriptor): String {
+        val service = connect() ?: return "the sound service is not running"
+        return runCatching { service.installUpdate(apk) }.getOrElse { it.message ?: "the install call failed" }
+    }
 
     /** On a cold process start, the provider can deliver the binder shortly after Telecom binds the helper. */
     fun awaitManager(attempts: Int = 9, sleepMs: Long = 100L): Int {

@@ -5,10 +5,14 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.ParcelFileDescriptor
 import dev.k80.noir.dialer.BuildConfig
+import dev.k80.noir.dialer.record.HelperLink
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -31,7 +35,7 @@ internal object DialerUpdates {
     private val _progress = kotlinx.coroutines.flow.MutableStateFlow(DownloadProgress())
     val progress: kotlinx.coroutines.flow.StateFlow<DownloadProgress> = _progress
 
-    internal data class Release(val tag: String, val name: String, val bytes: Long, val sha256: String? = null, val notes: String = "", val helperAsset: String? = null)
+    internal data class Release(val tag: String, val name: String, val bytes: Long, val sha256: String? = null, val notes: String = "", val helperAsset: String? = null, val helperBytes: Long = 0, val helperSha256: String? = null)
 
     fun preferences(context: Context) = context.getSharedPreferences("release_updates", Context.MODE_PRIVATE)
     const val HELPER_PACKAGE = "dev.k80.noir.dialer.helper"
@@ -43,37 +47,47 @@ internal object DialerUpdates {
         if (tag == null) remove("skipped_tag") else putString("skipped_tag", tag)
     }.apply()
 
+    /** Downloads and checks the companion helper APK, and answers it with its version code. */
     @Synchronized
-    fun downloadHelper(context: Context, tag: String, assetName: String): File {
+    fun downloadHelper(context: Context, release: Release): Pair<File, Long> {
+        val name = release.helperAsset ?: error("The newer release has no helper APK.")
         val folder = File(context.cacheDir, "updates/ready").apply { mkdirs() }
         val staging = File(context.cacheDir, "updates/staging").apply { mkdirs() }
-        val partial = File.createTempFile("helper-", ".apk", staging)
+        staging.listFiles()?.filter { it.name.startsWith("download-") }?.forEach { it.delete() }
+        val partial = File.createTempFile("download-", ".apk", staging)
         try {
-            val request = Request.Builder().url("$DOWNLOADS/$tag/$assetName").build()
+            val request = Request.Builder().url("$DOWNLOADS/${release.tag}/$name").build()
+            val hasher = MessageDigest.getInstance("SHA-256")
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful && response.request.url.isHttps) { "Could not download the helper APK." }
-                checkNotNull(response.body).byteStream().use { input ->
-                    partial.outputStream().use { output -> input.copyTo(output) }
+                val body = checkNotNull(response.body)
+                body.byteStream().use { input ->
+                    partial.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var received = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            received += count
+                            check(received <= release.helperBytes) { "Helper APK is larger than the release listing." }
+                            hasher.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                            _progress.value = DownloadProgress(received, release.helperBytes, running = true)
+                        }
+                        check(received == release.helperBytes) { "Helper download was incomplete." }
+                    }
                 }
             }
-            val pm = context.packageManager
-            val flags = PackageManager.GET_SIGNING_CERTIFICATES
-            val incoming = checkNotNull(pm.getPackageArchiveInfo(partial.path, flags)) { "Invalid helper APK." }
-            val installed = pm.getPackageInfo(HELPER_PACKAGE, flags)
-            check(incoming.packageName == HELPER_PACKAGE && incoming.longVersionCode > installed.longVersionCode) {
-                "Helper APK package or version does not match."
-            }
-            @Suppress("DEPRECATION")
-            val oldSigners = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-            @Suppress("DEPRECATION")
-            val newSigners = incoming.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-            check(oldSigners.isNotEmpty() && newSigners == oldSigners) {
-                "Helper APK was signed with a different key."
-            }
-            val file = File(folder, assetName)
+            val actual = hasher.digest().joinToString("") { "%02x".format(it) }
+            check(actual == release.helperSha256) { "Helper checksum did not match the release listing." }
+            verifyHelper(context, release, partial)
+            val file = File(folder, name)
             if (file.exists()) file.delete()
             check(partial.renameTo(file)) { "Could not save the verified helper update." }
-            return file
+            folder.listFiles()?.filter { it != file && it.extension == "apk" }?.forEach { it.delete() }
+            @Suppress("DEPRECATION")
+            val version = context.packageManager.getPackageArchiveInfo(file.path, 0)?.longVersionCode ?: 0
+            return file to version
         } finally {
             partial.delete()
             _progress.value = DownloadProgress()
@@ -120,11 +134,14 @@ internal object DialerUpdates {
         require(bytes in 1..MAX_APK_BYTES) { "Unexpected APK size." }
         val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
         val helperName = "NOIR-Dialer-Helper-$tag.apk"
-        val hasHelper = (0 until assets.length()).map(assets::getJSONObject).any {
+        val helper = (0 until assets.length()).map(assets::getJSONObject).singleOrNull {
             it.optString("name") == helperName && it.optString("state") == "uploaded"
         }
+        val helperBytes = helper?.optLong("size") ?: 0L
+        require(helper == null || helperBytes in 1..MAX_APK_BYTES) { "Unexpected helper APK size." }
+        val helperDigest = helper?.optString("digest")?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
         val notes = metadata.optString("body").trim().take(2_000)
-        return Release(tag, name, bytes, digest, notes, if (hasHelper) helperName else null)
+        return Release(tag, name, bytes, digest, notes, if (helper != null) helperName else null, helperBytes, helperDigest)
     }
 
     fun check(allowPrerelease: Boolean = false): Release? {
@@ -206,6 +223,63 @@ internal object DialerUpdates {
         check(oldSigners.isNotEmpty() && newSigners == oldSigners) {
             "The update was signed with a different key than the installed app."
         }
+    }
+
+    /** The helper's installed version code, or 0 when no helper is installed. */
+    fun installedHelperCode(context: Context): Long =
+        runCatching { context.packageManager.getPackageInfo(HELPER_PACKAGE, 0).longVersionCode }.getOrDefault(0)
+
+    /**
+     * Lets a current helper (version 5 or newer) replace itself through Shevery or Shizuku,
+     * after the helper checks the APK again on its own. The answer is never trusted: the
+     * install replaces the helper while it answers, so the installed version is the truth.
+     */
+    suspend fun silentHelperUpdate(context: Context, release: Release, helperFile: File, helperVersion: Long): Boolean {
+        val sha256 = release.helperSha256 ?: return false
+        val link = HelperLink(context)
+        if (link.trouble() != null) return false
+        val helper = link.connect(5_000) ?: return false
+        val version = withContext(Dispatchers.IO) { link.ask(3) { helper.version() } } ?: return false
+        if (version < 5) return false
+        val answer = withContext(Dispatchers.IO) {
+            link.ask(210) {
+                ParcelFileDescriptor.open(helperFile, ParcelFileDescriptor.MODE_READ_ONLY).use { apk ->
+                    helper.installUpdate(apk, sha256, helperVersion)
+                }
+            }
+        }
+        // A spoken refusal is final. Silence means the helper died mid-install, so the version decides.
+        if (answer != null && answer.isNotEmpty()) return false
+        return withContext(Dispatchers.IO) {
+            val deadline = System.currentTimeMillis() + 60_000
+            while (System.currentTimeMillis() < deadline) {
+                if (installedHelperCode(context) >= helperVersion) return@withContext true
+                Thread.sleep(1_000)
+            }
+            false
+        }
+    }
+
+    /** The helper is checked against the helper it replaces, or against the dialer when none is installed yet. */
+    @Suppress("DEPRECATION")
+    private fun verifyHelper(context: Context, release: Release, file: File) {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val incoming = checkNotNull(pm.getPackageArchiveInfo(file.path, flags)) { "The downloaded file is not a valid APK." }
+        check(incoming.packageName == HELPER_PACKAGE) { "The helper APK is for another app." }
+        check(incoming.versionName?.removePrefix("v") == release.tag.removePrefix("v")) {
+            "The helper version does not match this update."
+        }
+        val installed = runCatching { pm.getPackageInfo(HELPER_PACKAGE, flags) }.getOrNull()
+        val own = pm.getPackageInfo(context.packageName, flags)
+        val oldSigners = (installed ?: own).signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        val newSigners = incoming.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        check(oldSigners.isNotEmpty() && newSigners == oldSigners) {
+            "The helper was signed with a different key than the installed apps."
+        }
+        // Monotonicity is not checked here: a manually installed newer helper must not
+        // block the dialer update. The installer itself refuses downgrades, and the
+        // caller only installs the helper when its version is actually newer.
     }
 }
 

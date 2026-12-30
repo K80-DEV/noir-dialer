@@ -17,4 +17,6 @@ interface ICallSound {
     void stopRecording() = 6;
     /** Falls silent at once, because the other side has begun to speak. */
     void stopSpeaking() = 7;
+    /** Puts the checked APK the helper handed over in place. Answers "" or what went wrong. */
+    String installUpdate(in ParcelFileDescriptor apk) = 8;
 }

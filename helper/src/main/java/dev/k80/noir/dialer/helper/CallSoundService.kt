@@ -19,7 +19,9 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /** Started by Shizuku or Shevery with the rights of the shell. It handles the sound of calls and nothing else. */
@@ -215,6 +217,35 @@ class CallSoundService : ICallSound.Stub() {
         }
     }
 
+    /** Puts the APK the helper checked in place, with the rights of the shell. */
+    override fun installUpdate(apk: ParcelFileDescriptor): String {
+        val path = "/data/local/tmp/noir-helper-${System.currentTimeMillis()}.apk"
+        return try {
+            ParcelFileDescriptor.AutoCloseInputStream(apk).use { input ->
+                File(path).outputStream().use { output ->
+                    val part = ByteArray(64 * 1024)
+                    var count = input.read(part)
+                    while (count >= 0) {
+                        output.write(part, 0, count)
+                        count = input.read(part)
+                    }
+                }
+            }
+            check(File(path).length() > 0) { "the file was empty" }
+            val process = ProcessBuilder("/system/bin/pm", "install", "-r", path).redirectErrorStream(true).start()
+            val words = process.inputStream.bufferedReader().readText()
+            val done = process.waitFor(3, TimeUnit.MINUTES)
+            File(path).delete()
+            when {
+                !done -> "the install timed out"
+                words.contains("Success") -> ""
+                else -> "the installer refused: " + (words.lineSequence().firstOrNull { it.isNotBlank() } ?: "?")
+            }
+        } catch (wrong: Throwable) {
+            runCatching { File(path).delete() }
+            said(wrong)
+        }
+    }
     override fun destroy() {
         stopListening()
         stopRecording()
