@@ -30,6 +30,7 @@ import dev.k80.noir.dialer.voicemail.VoicemailForwarding
 @Composable
 fun ForwardingDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val copiedText = stringResource(R.string.forwarding_copied)
     val initialIso = remember {
         runCatching { context.getSystemService(TelephonyManager::class.java).simCountryIso.orEmpty() }
             .getOrDefault("us")
@@ -59,7 +60,7 @@ fun ForwardingDialog(onDismiss: () -> Unit) {
     fun copy(code: String) {
         val board = context.getSystemService(ClipboardManager::class.java)
         board.setPrimaryClip(ClipData.newPlainText("Forwarding code", code))
-        Toast.makeText(context, context.getString(R.string.forwarding_copied), Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
     }
 
     fun openDialer(code: String) {
