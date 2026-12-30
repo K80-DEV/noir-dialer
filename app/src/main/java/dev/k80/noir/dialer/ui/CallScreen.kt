@@ -54,9 +54,9 @@ fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRec
             }
             for (other in calls.filter { it.id != call.id && !it.over }) Waiting(other)
             var keys by rememberSaveable { mutableStateOf(false) }
+            // Stays in place while a long talk below it scrolls.
+            Text(call.name.ifEmpty { stringResource(R.string.hidden_number) }, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(24.dp))
-                Text(call.name.ifEmpty { stringResource(R.string.hidden_number) }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (call.number != call.name) Text(call.number, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (call.incoming) when {
                     call.genuine == false -> Text("⚠ " + stringResource(R.string.number_faked), color = MaterialTheme.colorScheme.error)

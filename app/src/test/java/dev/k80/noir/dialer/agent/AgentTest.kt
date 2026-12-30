@@ -93,6 +93,12 @@ class AgentTest {
         assertTrue("- Nothing." in rules)
     }
 
+    @Test fun theMessageIsInTheLanguageOfTheUser() {
+        val rules = AgentRules.rules(setting.copy(language = "German"))
+        assertTrue("always in German, also if" in rules && "Speak German." in rules)
+        assertTrue("$" + "{" !in rules)
+    }
+
     @Test fun oddAnswersOfModels() {
         val old = Facts(name = "Sam", message = "Call back")
         assertEquals(Reply("Sure.", Next.GO_ON, old), AgentRules.read("Sure.", old))

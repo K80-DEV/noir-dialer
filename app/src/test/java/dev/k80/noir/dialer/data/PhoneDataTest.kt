@@ -74,6 +74,8 @@ class PhoneDataTest {
         assertEquals(recording.copy(id = data.save(recording)), data.recordings().single())
         val other = AppCall(0, "app", "n", false, 3, 4)
         assertEquals(other.copy(id = data.save(other)), data.appCalls().single())
+        data.save(AppCall(0, "dev.k80.noir.android", "Voice chat in progress", true, 5, 6))
+        assertEquals(1, data.appCalls().size)
         data.distrust(trust.number)
         assertTrue(data.trusted().isEmpty())
     }

@@ -180,6 +180,7 @@ class CallAgent(private val context: Context) {
             role, ready.info.agent, ready.info.agentPronouns, user, ready.info.userPronouns.takeIf { user.isNotEmpty() }.orEmpty(), known.orEmpty(), canConnect = role != Role.VOICEMAIL,
             allowed = trust?.let { facts.texts(it, AgentAccess.topics(call.number, call.genuine, false, listOf(it))) }.orEmpty(),
             mayAskCode = trust != null && trust.codeWord.isNotBlank() && trust.proof in setOf(Proof.EITHER, Proof.BOTH, Proof.CODE), own = app.settings.text(Settings.AGENT_PROMPT),
+            language = java.util.Locale.getDefault().getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { "English" },
         )
         val file = File(app.recorder.folder, DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now()) + "_agent${call.id}.m4a")
         // The file has to be kept here, or Android closes it while the tape still writes.

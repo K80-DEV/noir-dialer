@@ -22,6 +22,8 @@ object AgentRules {
         val user: String = "", val userPronouns: String = "",
         val caller: String = "", val canConnect: Boolean = false, val allowed: Map<Topic, String> = emptyMap(),
         val mayAskCode: Boolean = false, val own: String = "",
+        /** The language the user reads, by its English name. */
+        val language: String = "English",
     )
 
     fun rules(setting: Setting): String = buildString {
@@ -36,7 +38,7 @@ object AgentRules {
             Role.HANDED -> "The user has handed you this call. Go on politely, find out what the caller needs, and take a message."
         })
         appendLine()
-        appendLine("How to speak: this is spoken aloud. One or two short sentences, one question at a time, friendly and natural, in the language of the caller. No lists, no signs, no emoji. If asked, say openly that you are an AI.")
+        appendLine("How to speak: this is spoken aloud. One or two short sentences, one question at a time, friendly and natural. Speak ${setting.language}. Change only if the caller clearly speaks another language in whole sentences; a name, an accent or a misheard word is no reason. No lists, no signs, no emoji. If asked, say openly that you are an AI.")
         appendLine("You hear through speech recognition, so words can be wrong. Ask again if something makes no sense, and repeat numbers and names once to be sure.")
         appendLine()
         appendLine("What you may tell about the user, and nothing else:")
@@ -51,8 +53,8 @@ object AgentRules {
             Answer with one JSON object and nothing else:
             {"say": "what you say now", "next": "go_on", "name": "", "company": "", "reason": "", "asks_for": "", "message": "", "machine": false}
             next: "goodbye" if this is what ends the call: the message is complete and nothing is open, or it is advertising, a fraud or abuse. ${if (setting.canConnect) "\"connect\" as soon as you know who a person is and what they want, and they want to speak with the user; then say that you will see whether the user is available. " else ""}Else "go_on".
-            name, company, reason: about the caller, as short as possible, only what was said. asks_for: the name of the person the caller wants to reach, exactly as they said it, never the caller's own name.
-            message: what the user should be told, complete with names, numbers and times, in the user's words or the caller's language. Keep what was filled in before, unless it was wrong.
+            name, company, reason: about the caller, as short as possible, only what was said, reason in ${setting.language}. asks_for: the name of the person the caller wants to reach, exactly as they said it, never the caller's own name.
+            message: what the user should be told, complete with names, numbers and times, always in ${setting.language}, also if the call is in another language. Keep what was filled in before, unless it was wrong.
             machine: true if this is a recording or an automatic voice. If it only advertises, say nothing and use "goodbye". If it has information for somebody, let it finish and write that into message.
         """.trimIndent())
     }

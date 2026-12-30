@@ -34,6 +34,7 @@ class AnswerRulesTest {
         assertEquals(false, runs("com.whatsapp", "call", 1))
         assertEquals(true, runs("some.app", "call", counts = true, foreground = false))
         assertEquals(false, runs("some.music"))
+        assertEquals(false, runs("dev.k80.noir.android", "call", 2, counts = true))
         for (own in listOf("dev.k80.noir.dialer", "dev.k80.noir.dialer.helper", "com.google.android.dialer")) assertEquals(false, runs(own, "call", 2))
     }
 

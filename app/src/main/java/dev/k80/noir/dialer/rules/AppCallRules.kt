@@ -12,9 +12,14 @@ object AppCallRules {
     /** Never looked at: the phone itself. */
     private val PHONES = setOf("com.android.server.telecom", "com.android.phone", "com.google.android.dialer", "com.android.dialer")
 
+    private const val NOIR = "dev.k80.noir.android"
+
+    /** Talking to the assistant is no phone call. */
+    fun assistant(app: String) = app == NOIR || app.startsWith("$NOIR.")
+
     /** [talking] is whether some app uses the microphone and speaker for a talk right now. */
     fun runs(seen: Seen, talking: Boolean, own: String): Boolean = when {
-        seen.app == own || seen.app.startsWith("$own.") || seen.app in PHONES || !talking -> false
+        seen.app == own || seen.app.startsWith("$own.") || seen.app in PHONES || assistant(seen.app) || !talking -> false
         seen.callType != 0 -> seen.callType == 2
         seen.category == "call" -> seen.ongoing && (seen.counts || seen.foreground)
         else -> seen.app in KNOWN && seen.ongoing && seen.foreground

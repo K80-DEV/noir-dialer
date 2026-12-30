@@ -201,6 +201,8 @@ class PhoneData(context: Context) : SQLiteOpenHelper(context, "phone.db", null, 
     fun removeReminder(id: Long) = remove("reminders", "id=?", "$id")
 
     fun appCalls(): List<AppCall> = list("SELECT id,app,name,incoming,at,seconds FROM appcalls ORDER BY at DESC LIMIT 500") { AppCall(getLong(0), getString(1), getString(2), getInt(3) != 0, getLong(4), getLong(5)) }
+        // Older versions also wrote these down.
+        .filterNot { dev.k80.noir.dialer.rules.AppCallRules.assistant(it.app) }
     fun save(call: AppCall): Long = put("appcalls", "id" to call.id.takeIf { it > 0 }, "app" to call.app, "name" to call.name, "incoming" to call.incoming, "at" to call.at, "seconds" to call.seconds)
     fun removeAppCall(id: Long) = remove("appcalls", "id=?", "$id")
 
