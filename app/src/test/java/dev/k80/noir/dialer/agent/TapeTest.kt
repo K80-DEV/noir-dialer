@@ -51,6 +51,6 @@ class TapeTest {
     @Test fun theTableIsSafeToOpen() {
         val talk = Talk(1, "+15550100123", "x", 0, Role.SCREEN, Ending.NOT_ME, Facts("=1+1", "A \"B\", C", "", "Sam", "-5"), "a\nb", "")
         val lines = TalkExport.csv(listOf(talk), ZoneOffset.UTC)
-        assertTrue(lines, lines.endsWith("1970-01-01T00:00:00Z,+15550100123,'=1+1,\"A \"\"B\"\", C\",Sam,,'-5,not_me,\"a\nb\"\r\n"))
+        assertTrue(lines, lines.endsWith("1970-01-01T00:00:00Z,+15550100123,'=1+1,\"A \"\"B\"\", C\",Sam,,'-5,not_me,\"a\nb\",\r\n"))
     }
 }
