@@ -95,6 +95,7 @@ class PhoneCallService : InCallService() {
             if (Calls.rest.value?.first == it.id) Calls.rest.value = null
             Redial(this).ended(call.details, call.details.callDirection == Call.Details.DIRECTION_INCOMING, it.emergency)
             app.notifier.gone(it.id)
+            Calls.clearProximityDisabled(it.id)
             if (call.details.callDirection == Call.Details.DIRECTION_INCOMING &&
                 call.details.disconnectCause?.code == android.telecom.DisconnectCause.MISSED &&
                 !it.silent
@@ -209,8 +210,12 @@ class PhoneCallService : InCallService() {
     /** The screen goes dark at the ear, so that a cheek does not hang up. */
     @Suppress("DEPRECATION")
     @SuppressLint("WakelockTimeout")
+    fun refreshProximity() = main.post { ear() }
+
     private fun ear() {
-        val wanted = Calls.audio.value.current?.type == OutputType.EARPIECE && Calls.all.value.any { !it.ringing && !it.over && !it.held }
+        val disabled = Calls.proximityDisabled.value
+        val activeCalls = Calls.all.value.filter { !it.ringing && !it.over && !it.held }
+        val wanted = Calls.audio.value.current?.type == OutputType.EARPIECE && activeCalls.isNotEmpty() && activeCalls.none { it.id in disabled }
         val lock = near ?: return
         if (wanted && !lock.isHeld) lock.acquire() else if (!wanted && lock.isHeld) lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }

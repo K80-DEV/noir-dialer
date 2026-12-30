@@ -34,6 +34,20 @@ data class Participant(val call: Call, val name: String, val canSeparate: Boolea
 object Calls {
     val all = MutableStateFlow<List<LiveCall>>(emptyList())
     val audio = MutableStateFlow(CallRoutes())
+    /** Call IDs for which the user temporarily disabled the proximity sensor (non-persistent). */
+    val proximityDisabled = MutableStateFlow<Set<Int>>(emptySet())
+
+    fun setProximityDisabled(callId: Int, disabled: Boolean) {
+        proximityDisabled.value = if (disabled) proximityDisabled.value + callId else proximityDisabled.value - callId
+        service?.refreshProximity()
+    }
+
+    fun clearProximityDisabled(callId: Int) {
+        if (callId in proximityDisabled.value) {
+            proximityDisabled.value = proximityDisabled.value - callId
+            service?.refreshProximity()
+        }
+    }
 
     /** Digits that wait for the user's word before they are sent, by call. */
     val rest = MutableStateFlow<Pair<Int, String>?>(null)

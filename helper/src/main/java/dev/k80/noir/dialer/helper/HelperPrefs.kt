@@ -2,6 +2,7 @@ package dev.k80.noir.dialer.helper
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import java.io.File
 
 /** Minimal local-only preferences for NOIR Dialer Helper (no INTERNET, no database). */
@@ -31,9 +32,11 @@ object HelperPrefs {
 
     /** Returns the installed main NOIR Dialer versionName, or null if not installed. */
     fun dialerVersion(context: Context): String? = runCatching {
-        context.packageManager.getPackageInfo(DIALER_PACKAGE, PackageManager.PackageInfoFlags.of(0)).versionName
-    }.getOrNull() ?: runCatching {
-        @Suppress("DEPRECATION")
-        context.packageManager.getPackageInfo(DIALER_PACKAGE, 0).versionName
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(DIALER_PACKAGE, PackageManager.PackageInfoFlags.of(0)).versionName
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(DIALER_PACKAGE, 0).versionName
+        }
     }.getOrNull()
 }

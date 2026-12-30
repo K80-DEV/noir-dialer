@@ -213,7 +213,7 @@ class HelperActivity : ComponentActivity() {
             style = MaterialTheme.typography.bodySmall,
         )
         Button(onClick = {
-            val openUpdates = Intent(HelperPrefs.DIALER_UPDATES_ACTION).setPackage(HelperPrefs.DIALER_PACKAGE)
+            val openUpdates = Intent(HelperPrefs.DIALER_UPDATES_ACTION).setClassName(HelperPrefs.DIALER_PACKAGE, "dev.k80.noir.dialer.MainActivity")
             val fallback = packageManager.getLaunchIntentForPackage(HelperPrefs.DIALER_PACKAGE)
             runCatching { startActivity(openUpdates) }
                 .onFailure { fallback?.let { runCatching { startActivity(it) } } }

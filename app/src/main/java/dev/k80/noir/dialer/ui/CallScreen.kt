@@ -117,23 +117,15 @@ fun CallScreen(
                 DisposableEffect(call.id) {
                     onDispose { dev.k80.noir.dialer.agent.HoldMusic.stop() }
                 }
-                var proximityOff by remember(call.id) { mutableStateOf(false) }
+                val disabledCalls by Calls.proximityDisabled.collectAsState()
+                val proximityOff = call.id in disabledCalls
                 val onEarpiece = call.state == Call.STATE_ACTIVE && outputs.current?.type == dev.k80.noir.dialer.call.OutputType.EARPIECE
-                val useProximity = onEarpiece && !proximityOff
                 if (onEarpiece) {
                     AssistChip(
-                        onClick = { proximityOff = !proximityOff },
+                        onClick = { Calls.setProximityDisabled(call.id, !proximityOff) },
                         label = { Text(stringResource(if (proximityOff) R.string.proximity_enable else R.string.proximity_disable)) },
                         modifier = Modifier.padding(top = 6.dp),
                     )
-                }
-                DisposableEffect(call.id, useProximity) {
-                    val pm = callContext.getSystemService(android.os.PowerManager::class.java)
-                    val lock = if (useProximity && pm != null && pm.isWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
-                        pm.newWakeLock(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "noir:call_proximity")
-                            .apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
-                    } else null
-                    onDispose { if (lock != null && lock.isHeld) runCatching { lock.release() } }
                 }
                 val simLabel = remember(call.id, call.call.details?.accountHandle) {
                     Dialer(callContext).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = false)
