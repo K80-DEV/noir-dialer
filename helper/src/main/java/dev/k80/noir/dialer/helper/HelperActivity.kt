@@ -185,6 +185,7 @@ class HelperActivity : ComponentActivity() {
         val matched = dialerVersion != null && dialerVersion == BuildConfig.VERSION_NAME
         var warmOnBoot by remember { mutableStateOf(HelperPrefs.warmOnBoot(this@HelperActivity)) }
         var recoveryNotices by remember { mutableStateOf(HelperPrefs.recoveryNotices(this@HelperActivity)) }
+        val cacheClearedFormat = stringResource(R.string.cache_cleared)
         var cacheStatus by remember { mutableStateOf("") }
         var shownLicense by remember { mutableStateOf("") }
 
@@ -241,7 +242,7 @@ class HelperActivity : ComponentActivity() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 val removed = HelperPrefs.clearCache(this@HelperActivity)
-                cacheStatus = getString(R.string.cache_cleared, removed)
+                cacheStatus = cacheClearedFormat.format(removed)
             }) { Text(stringResource(R.string.setting_clear_cache)) }
             OutlinedButton(onClick = {
                 runCatching {

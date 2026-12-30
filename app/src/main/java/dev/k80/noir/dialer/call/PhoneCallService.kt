@@ -163,6 +163,7 @@ class PhoneCallService : InCallService() {
             app.recorder.stop(entry.id, over = true)
             app.agent.gone(entry.id)
             app.notifier.gone(entry.id)
+            Calls.clearProximityDisabled(entry.id)
         }
         entries.clear()
         for ((call, other) in foreign) { call.unregisterCallback(other.listener); app.recorder.stop(other.id, over = true) }
@@ -207,11 +208,11 @@ class PhoneCallService : InCallService() {
         getSystemService(PowerManager::class.java).let { if (it.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) it.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "noir:ear") else null }
     }
 
+    fun refreshProximity() = main.post { ear() }
+
     /** The screen goes dark at the ear, so that a cheek does not hang up. */
     @Suppress("DEPRECATION")
     @SuppressLint("WakelockTimeout")
-    fun refreshProximity() = main.post { ear() }
-
     private fun ear() {
         val disabled = Calls.proximityDisabled.value
         val activeCalls = Calls.all.value.filter { !it.ringing && !it.over && !it.held }

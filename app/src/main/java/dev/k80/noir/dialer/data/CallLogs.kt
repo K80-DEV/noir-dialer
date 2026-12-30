@@ -35,7 +35,7 @@ class CallLogs(private val context: Context) {
         fun name(app: String) = names.getOrPut(app) { runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(app, 0)).toString() } }.getOrDefault(app) }
         val talks = runCatching { data.talks() }.getOrDefault(emptyList())
         val phone = newest(most).map { call ->
-            if (call.number.isEmpty() || talks.isEmpty()) return@map call
+            if (call.number.isEmpty() || talks.isEmpty() || call.type == CallLog.Calls.OUTGOING_TYPE) return@map call
             val matched = talks.filter {
                 it.number.isNotEmpty() &&
                     abs(it.at - call.at) <= AGENT_MATCH_WINDOW_MS &&

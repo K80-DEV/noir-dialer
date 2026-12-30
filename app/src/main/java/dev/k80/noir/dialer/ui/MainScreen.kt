@@ -323,7 +323,7 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
     LazyColumn {
         items(filtered, { it.first.id }) { (item, name, count) ->
             val missed = item.type == CallLog.Calls.MISSED_TYPE && item.agentEnding == null
-            val kind = when (val ending = item.agentEnding) {
+            val kind = when (item.agentEnding) {
                 dev.k80.noir.dialer.agent.Ending.MESSAGE -> stringResource(R.string.recent_agent_message)
                 dev.k80.noir.dialer.agent.Ending.SPAM -> stringResource(R.string.recent_agent_spam)
                 dev.k80.noir.dialer.agent.Ending.NOT_ME -> stringResource(R.string.recent_agent_not_me)
