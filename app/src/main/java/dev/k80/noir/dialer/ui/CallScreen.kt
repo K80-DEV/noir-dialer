@@ -104,6 +104,18 @@ fun CallScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(status(call), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                val callContext = LocalContext.current
+                val simLabel = remember(call.id, call.call.details.accountHandle) {
+                    Dialer(callContext).labelFor(call.call.details.accountHandle, onlyWhenMultiple = false)
+                }
+                if (!simLabel.isNullOrBlank()) {
+                    Text(
+                        simLabel,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 if (data != null && call.number.isNotEmpty()) {
                     val ver by data.version.collectAsState()
                     val noteCount by loaded(0, call.number, ver) { data.notes(call.number).size }

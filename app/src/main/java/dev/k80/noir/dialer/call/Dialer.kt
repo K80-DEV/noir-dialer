@@ -44,6 +44,29 @@ class Dialer(private val context: Context) {
         return accounts().firstOrNull { it.key == key }
     }
 
+    fun labelFor(handle: PhoneAccountHandle?, onlyWhenMultiple: Boolean = true): String? {
+        if (handle == null) return null
+        val list = accounts()
+        if (onlyWhenMultiple && list.size <= 1) return null
+        val idx = list.indexOfFirst { it.handle == handle || it.handle.id == handle.id }
+        if (idx < 0) return null
+        val name = list[idx].name.ifEmpty { list[idx].handle.id }
+        return if (list.size > 1) "SIM ${idx + 1} · $name" else name
+    }
+
+    fun simLabels(onlyWhenMultiple: Boolean = true): Map<String, String> {
+        val list = accounts()
+        if (onlyWhenMultiple && list.size <= 1) return emptyMap()
+        return buildMap {
+            list.forEachIndexed { idx, sim ->
+                val name = sim.name.ifEmpty { sim.handle.id }
+                val label = if (list.size > 1) "SIM ${idx + 1} · $name" else name
+                put(sim.handle.id, label)
+                put(sim.key, label)
+            }
+        }
+    }
+
     /** Only what is a SIM. */
     @SuppressLint("MissingPermission")
     fun sims(): List<PhoneAccountHandle> = accounts().map { it.handle }.filter { telecom.getPhoneAccount(it)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) == true }

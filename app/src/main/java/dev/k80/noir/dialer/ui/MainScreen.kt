@@ -196,6 +196,8 @@ private fun Empty(text: Int) = Box(Modifier.fillMaxSize().padding(32.dp), Alignm
 private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Unit, more: (String) -> Unit) {
     if (rows == null) return
     if (rows.isEmpty()) return Empty(R.string.no_calls)
+    val context = LocalContext.current
+    val simLabels = remember { Dialer(context).simLabels(onlyWhenMultiple = true) }
     LazyColumn {
         items(rows, { it.first.id }) { (item, name) ->
             val missed = item.type == CallLog.Calls.MISSED_TYPE
@@ -208,7 +210,8 @@ private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Uni
                 else -> R.string.incoming
             })
             val time = DateUtils.getRelativeTimeSpanString(item.at).toString()
-            Line(name.ifEmpty { stringResource(R.string.hidden_number) }, listOfNotNull(item.app.takeIf { it.isNotEmpty() }, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "), missed, { if (item.number.isNotEmpty()) call(item.number) }) { if (item.number.isNotEmpty()) TextButton({ more(item.number) }) { Text(stringResource(R.string.more)) } }
+            val simLabel = if (item.app.isEmpty() && item.account.isNotEmpty()) simLabels[item.account] else null
+            Line(name.ifEmpty { stringResource(R.string.hidden_number) }, listOfNotNull(item.app.takeIf { it.isNotEmpty() }, simLabel, kind, time, duration(item.seconds).takeIf { item.seconds > 0 }).joinToString(" · "), missed, { if (item.number.isNotEmpty()) call(item.number) }) { if (item.number.isNotEmpty()) TextButton({ more(item.number) }) { Text(stringResource(R.string.more)) } }
         }
     }
 }
