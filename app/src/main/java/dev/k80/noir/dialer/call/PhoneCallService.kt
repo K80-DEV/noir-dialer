@@ -62,9 +62,10 @@ class PhoneCallService : InCallService() {
             // The agent can only speak into calls of a SIM so far.
             if (sip(call.details) == null && app.agent.offered(live(call, entry), plan)) entry.silent = true
         }
-        show()
-        // Android shows a ringing call through its notification. Everything else opens at once.
+        // Android shows a ringing call through its notification. Everything else opens at once, and before anything that could fail.
+        Calls.all.value = calls()
         if (state(call) != Call.STATE_RINGING) openScreen()
+        show()
     }
 
     override fun onCallRemoved(call: Call) {
@@ -153,7 +154,10 @@ class PhoneCallService : InCallService() {
         if (wanted && !lock.isHeld) lock.acquire() else if (!wanted && lock.isHeld) lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 
-    private fun openScreen() = startActivity(CallActivity.intent(this))
+    private fun openScreen() {
+        // If Android does not allow it, the notification and the bar in the app still lead to the call.
+        runCatching { startActivity(CallActivity.intent(this)) }.onFailure { android.util.Log.w("PhoneCallService", "The screen of the call did not open", it) }
+    }
 
     @Suppress("DEPRECATION")
     private fun state(call: Call) = if (Build.VERSION.SDK_INT >= 31) call.details.state else call.state
@@ -181,8 +185,10 @@ class PhoneCallService : InCallService() {
         if (RecordRules.records(call.number, known, call.incoming, call.emergency, app.settings.recording())) app.recorder.start(call.taped)
     }
 
+    private fun calls() = entries.filterKeys { it.parent == null }.map { (call, entry) -> live(call, entry) }
+
     private fun show() {
-        val calls = entries.filterKeys { it.parent == null }.map { (call, entry) -> live(call, entry) }
+        val calls = calls()
         Calls.all.value = calls
         ear()
         val rings = calls.firstOrNull { it.ringing && !it.silent }

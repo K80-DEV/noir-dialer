@@ -11,14 +11,16 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.util.Log
 import android.telecom.Call
 import dev.k80.noir.dialer.MainActivity
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.data.Talk
 
-class CallNotifier(private val context: Context) {
+class CallNotifier(private val context: Context, send: ((Int, Notification) -> Unit)? = null) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private val send = send ?: { id, made -> manager.notify("call", id, made) }
 
     init {
         val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
@@ -52,7 +54,9 @@ class CallNotifier(private val context: Context) {
         val notice = Notification.Builder(context, if (!call.ringing || waiting) ONGOING else if (call.silent) SILENT else RINGING)
             .setSmallIcon(R.drawable.ic_call).setContentTitle(title).setContentText(context.getString(if (call.ringing) R.string.incoming_call else R.string.ongoing_call))
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setVisibility(Notification.VISIBILITY_PUBLIC)
-        if (call.ringing) notice.setFullScreenIntent(open, true) else notice.setOnlyAlertOnce(true)
+        // Android refuses its own look for calls without this, also for a call that goes on. The quiet channel keeps that one from opening by itself.
+        notice.setFullScreenIntent(open, call.ringing)
+        if (!call.ringing) notice.setOnlyAlertOnce(true)
         val person = Person.Builder().setName(title).setImportant(true).build()
         if (Build.VERSION.SDK_INT >= 31) {
             notice.style = if (call.ringing) Notification.CallStyle.forIncomingCall(person, act(call, DECLINE), PendingIntent.getActivity(context, call.id, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE))
@@ -62,10 +66,29 @@ class CallNotifier(private val context: Context) {
             notice.addAction(Notification.Action.Builder(null, context.getString(R.string.hang_up), act(call, DECLINE)).build())
         }
         if (!call.ringing && call.since > 0) notice.setWhen(call.since).setUsesChronometer(true).setShowWhen(true)
-        val made = notice.build()
-        // Rings until somebody answers, not only once.
-        if (call.ringing && !call.silent) made.flags = made.flags or Notification.FLAG_INSISTENT
-        manager.notify("call", call.id, made)
+        post(call, notice) {
+            it.style = null
+            // The look for calls has left its own buttons behind.
+            it.setActions()
+            if (call.ringing) it.addAction(Notification.Action.Builder(null, context.getString(R.string.answer), PendingIntent.getActivity(context, call.id, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE)).build())
+            it.addAction(Notification.Action.Builder(null, context.getString(R.string.hang_up), act(call, DECLINE)).build())
+        }
+    }
+
+    /** A notification that Android refuses must never take the call with it. Then a [plain] one has to do. */
+    private fun post(call: LiveCall, notice: Notification.Builder, plain: (Notification.Builder) -> Unit) {
+        fun send() {
+            val made = notice.build()
+            // Rings until somebody answers, not only once.
+            if (call.ringing && !call.silent) made.flags = made.flags or Notification.FLAG_INSISTENT
+            send(call.id, made)
+        }
+        try {
+            send()
+        } catch (refused: RuntimeException) {
+            Log.w("CallNotifier", "Android refused the notification of a call", refused)
+            runCatching { plain(notice); send() }
+        }
     }
 
     /** The agent has found out who it is and asks the user to the phone. */

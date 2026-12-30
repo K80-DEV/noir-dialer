@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.k80.noir.dialer.ui.BackToCall
 import dev.k80.noir.dialer.ui.Look
 import dev.k80.noir.dialer.ui.MainScreen
 import dev.k80.noir.dialer.ui.NoirTheme
@@ -33,7 +34,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             var look by remember { mutableStateOf(Look.entries.firstOrNull { it.name == app.settings.text("look") } ?: Look.NEON) }
             NoirTheme(look) {
+                androidx.compose.foundation.layout.Column {
+                BackToCall { startActivity(dev.k80.noir.dialer.call.CallActivity.intent(this@MainActivity)) }
                 MainScreen(app, messages.intValue, typed.value, { typed.value = it }, refresh.intValue, look, { look = it; app.settings.set("look", it.name) }, ::holds, ::askRole) { permissions.launch(NEEDED) }
+                }
             }
         }
     }
