@@ -55,7 +55,11 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
     val copiedText = stringResource(R.string.copied_number)
     var label by rememberSaveable(number, tag) { mutableStateOf(tag) }
     var text by rememberSaveable(number) { mutableStateOf("") }
-    ModalBottomSheet(close) {
+    // One anchor only: this sheet's content is taller than the screen and its rows land
+    // asynchronously, so a second (partially-expanded) anchor would spring against the
+    // swipe. Expanded + inner scroll is the stable shape for a tall sheet.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(close, sheetState = sheetState) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
             Text(contact ?: tag.ifEmpty { number }, style = MaterialTheme.typography.titleLarge)
             if (contact != null || tag.isNotEmpty()) Text(number, color = MaterialTheme.colorScheme.onSurfaceVariant)
