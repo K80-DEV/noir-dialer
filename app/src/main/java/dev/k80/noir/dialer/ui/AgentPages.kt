@@ -195,6 +195,9 @@ fun AgentPart(app: PhoneApp) {
     Switched(app, R.string.agent_tape, Settings.AGENT_TAPE, true)
     Switched(app, R.string.agent_tell_tape, Settings.AGENT_TELL_TAPE, true)
     Small(R.string.record_law)
+    Text(stringResource(R.string.agent_pause))
+    Saved(app, Settings.AGENT_PAUSE, listOf("700" to "0.7", "1000" to "1", "1300" to "1.3", "1800" to "1.8", "2500" to "2.5"), "1300") { stringResource(R.string.pause_seconds, it) }
+    Small(R.string.agent_pause_text)
     Switched(app, R.string.agent_mute, Settings.AGENT_MUTE, true)
     Small(R.string.agent_mute_text)
     Text(stringResource(R.string.agent_facts), Modifier.padding(top = 8.dp))

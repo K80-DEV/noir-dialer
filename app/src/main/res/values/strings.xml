@@ -179,6 +179,9 @@
     <string name="label_not_me">To callers who want somebody else</string>
     <string name="agent_tape">Keep a recording</string>
     <string name="agent_tell_tape">Say that the call is recorded</string>
+    <string name="agent_pause">Waits for callers to finish</string>
+    <string name="pause_seconds">%1$s s</string>
+    <string name="agent_pause_text">How long a caller may pause before the agent answers. Longer cuts nobody off, but every answer comes later. Counts from the next call.</string>
     <string name="agent_mute">Turn my microphone off while it talks</string>
     <string name="agent_mute_text">Turn this off if callers cannot hear the agent on your phone.</string>
     <string name="agent_facts">What it may pass on</string>

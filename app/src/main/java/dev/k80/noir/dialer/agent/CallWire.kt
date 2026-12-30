@@ -19,7 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The real line: the helper brings the caller's sound and speaks into the call, NOIR turns sound into words and back. */
 class CallWire(
     private val noir: NoirLink, private val talk: INoirTalk, private val link: HelperLink, private val helper: IPhoneHelper,
-    private val tape: AgentTape?, private val onFetch: suspend (Facts) -> Boolean,
+    private val tape: AgentTape?, private val pauseMillis: Int, private val onFetch: suspend (Facts) -> Boolean,
 ) : Wire {
     private val sentences = Channel<ByteArray>(Channel.UNLIMITED)
     private var input: InputStream? = null
@@ -31,7 +31,7 @@ class CallWire(
         if (problem.isNotEmpty()) { from.close(); throw IOException(problem) }
         val sound = ParcelFileDescriptor.AutoCloseInputStream(from).also { input = it }
         thread(name = "caller") {
-            val cutter = SpeechCutter()
+            val cutter = SpeechCutter(pauseMillis)
             runCatching {
                 while (true) {
                     val part = ByteArray(SpeechCutter.PART)
@@ -51,6 +51,9 @@ class CallWire(
         while (count < part.size) { val more = from.read(part, count, part.size - count); if (more < 0) return false; count += more }
         return true
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun goesOn() = speaking >= GOES_ON || !sentences.isEmpty
 
     override suspend fun hear(millis: Long): String? {
         while (true) {
@@ -122,6 +125,8 @@ class CallWire(
     private companion object {
         /** A short "yes" does not stop the agent. */
         const val INTERRUPT = 600
+        /** Longer than a cough or a click. */
+        const val GOES_ON = 200
         const val MOST = 60 * SpeechCutter.RATE * 2
     }
 }

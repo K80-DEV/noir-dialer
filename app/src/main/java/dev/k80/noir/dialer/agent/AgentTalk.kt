@@ -12,6 +12,9 @@ interface Wire {
     /** The caller's next sentence, or null if nothing was said for [millis]. */
     suspend fun hear(millis: Long): String?
 
+    /** Whether the caller speaks right now, or has said more that was not heard yet. */
+    fun goesOn(): Boolean = false
+
     /** Comes back when all was said, or when the caller began to speak. */
     suspend fun say(text: String)
 
@@ -69,11 +72,14 @@ class AgentTalk(
         var silent = 0
         var failed = 0
         var refused = false
+        // The answer to a sentence that the caller went on with. It is only said if nothing came after all.
+        var kept: Reply? = null
+        var more = 0
         while (true) {
             // Nobody should be able to keep the line and the model busy for hours.
             if (clock() - begin > MOST_MILLIS || lines.size > MOST_LINES) { say(phrases.goodbye); return end(Ending.MESSAGE) }
-            val words = wire.hear(if (facts.machine) 4_000 else 7_000)
-            if (words == null) {
+            val words = wire.hear(if (kept != null) 1_500 else if (facts.machine) 4_000 else 7_000)
+            if (words == null && kept == null) {
                 if (++silent >= 2) {
                     if (lines.any { it.caller }) { say(phrases.goodbye); return end(if (facts.message.isEmpty() && facts.machine) Ending.SPAM else Ending.MESSAGE) }
                     return end(Ending.SILENT)
@@ -81,10 +87,10 @@ class AgentTalk(
                 say(phrases.stillThere)
                 continue
             }
-            if (words.isBlank()) continue
+            if (words.isNullOrBlank() && kept == null) continue
             silent = 0
-            note(true, hideCode(words))
-            val reply = answer()
+            val reply = if (words.isNullOrBlank()) kept else { note(true, hideCode(words)); answer() }
+            kept = null
             if (reply == null) {
                 // One failure can be bad luck. After three the caller should not have to go on talking to a wall.
                 if (++failed >= 3) { say(phrases.goodbye); return end(Ending.TROUBLE) }
@@ -92,6 +98,9 @@ class AgentTalk(
                 continue
             }
             failed = 0
+            // Who only stopped to think is not answered in the middle of it.
+            if (more < MOST_MORE && wire.goesOn()) { more++; kept = reply; continue }
+            more = 0
             facts = reply.facts
             onChange(lines.toList(), facts)
             val whom = if (facts.asksFor.isBlank()) Whom.OPEN else Names.whom(facts.asksFor, userNames, notMe)
@@ -130,7 +139,7 @@ class AgentTalk(
         val thought = async { runCatching { think(AgentRules.rules(setting.copy(allowed = allowed)), asked) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() }
         // Silence on the phone feels like a broken line.
         val quick = withTimeoutOrNull(FILL_MILLIS) { thought.await() to true }
-        if (quick == null) wire.say(phrases.moment)
+        if (quick == null && !wire.goesOn()) wire.say(phrases.moment)
         val text = quick?.first ?: withTimeoutOrNull(MOST_THINKING) { thought.await() }.also { if (it == null) thought.cancel() }
         text?.let { AgentRules.read(it, facts) }
     }
@@ -140,5 +149,6 @@ class AgentTalk(
         const val MOST_THINKING = 30_000L
         const val MOST_MILLIS = 10 * 60_000L
         const val MOST_LINES = 80
+        const val MOST_MORE = 4
     }
 }

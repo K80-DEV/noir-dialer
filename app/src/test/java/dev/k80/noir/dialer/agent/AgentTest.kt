@@ -130,6 +130,33 @@ class AgentTest {
         assertTrue("$found", found[0] in 2400..2900 && found[1] in 1400..1900)
     }
 
+    @Test fun whoStopsToThinkIsNotCutOff() {
+        val cutter = SpeechCutter(SpeechCutter.TALK_END_MILLIS)
+        assertEquals(1, (tone(1000, 0.0) + tone(900, 0.2) + tone(1000, 0.0) + tone(900, 0.2) + tone(1600, 0.0)).mapNotNull(cutter::add).size)
+    }
+
+    private class GoesOn(vararg words: String?, private val on: ArrayDeque<Boolean>) : Wire {
+        val said = ArrayList<String>()
+        private val words = ArrayDeque(words.toList())
+        override fun goesOn() = on.removeFirstOrNull() ?: false
+        override suspend fun hear(millis: Long) = words.removeFirstOrNull()
+        override suspend fun say(text: String) { said += text }
+        override suspend fun fetch(facts: Facts) = false
+    }
+
+    @Test fun theAgentWaitsForTheRestOfTheSentence() = runTest {
+        val wire = GoesOn("Please tell her", "that the car is ready.", on = ArrayDeque(listOf(true, false)))
+        val end = AgentTalk(wire, answers("""{"say": "Tell her what?", "next": "go_on"}""", """{"say": "I will tell her. Goodbye!", "next": "goodbye", "message": "The car is ready"}"""), phrases, setting).run()
+        assertTrue("${wire.said}", "Tell her what?" !in wire.said && "I will tell her. Goodbye!" in wire.said)
+        assertEquals(2, end.lines.count { it.caller })
+    }
+
+    @Test fun afterACoughTheAnswerIsStillSaid() = runTest {
+        val wire = GoesOn("It is Sam.", null, on = ArrayDeque(listOf(true, false)))
+        AgentTalk(wire, answers("""{"say": "Hello Sam! Goodbye!", "next": "goodbye", "name": "Sam"}"""), phrases, setting).run()
+        assertTrue("${wire.said}", "Hello Sam! Goodbye!" in wire.said)
+    }
+
     @Test fun aNoisyLineIsNotAVoice() {
         val cutter = SpeechCutter()
         assertTrue((tone(8000, 0.0, 0.02)).mapNotNull(cutter::add).isEmpty())

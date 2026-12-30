@@ -6,7 +6,8 @@ import kotlin.math.log10
  * Cuts the caller's sound into sentences. It learns how loud the line is when nobody speaks, because every line has its own noise.
  * Sound is 16-bit mono with [RATE] samples a second and comes in parts of [PART] bytes.
  */
-class SpeechCutter {
+class SpeechCutter(endMillis: Int = END_MILLIS) {
+    private val end = endMillis / MILLIS
     private var floor = -60.0
     private var known = false
     private var loud = 0
@@ -37,7 +38,7 @@ class SpeechCutter {
         }
         now += part
         if (voice) { spoken++; quiet = 0 } else quiet++
-        if (quiet < END && now.size < MOST) return null
+        if (quiet < end && now.size < MOST) return null
         val whole = spoken >= LEAST
         val sentence = ByteArray(now.sumOf { it.size })
         var place = 0
@@ -55,8 +56,10 @@ class SpeechCutter {
         private const val BEFORE = 15
         private const val START = 4
         private const val LEAST = 10
-        /** 700 ms: people breathe between words, but do not want to wait. */
-        private const val END = 35
+        /** Enough to cut a recording into parts. */
+        private const val END_MILLIS = 700
+        /** In a conversation: people stop to think in the middle of a sentence, and nobody should cut them off. */
+        const val TALK_END_MILLIS = 1_300
         private const val MOST = 25_000 / MILLIS
 
         fun level(part: ByteArray): Double {

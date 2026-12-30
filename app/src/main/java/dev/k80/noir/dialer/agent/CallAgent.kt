@@ -187,7 +187,7 @@ class CallAgent(private val context: Context) {
         val tape = place?.let { AgentTape(M4aFile(it.fileDescriptor, SpeechCutter.RATE, 32_000)) }
         val begin = System.currentTimeMillis()
         state.update { it.copy(phase = Phase.TALKING) }
-        val wire = CallWire(noir, ready.talk, helper, ready.helper, tape) { fetch(call, it) }
+        val wire = CallWire(noir, ready.talk, helper, ready.helper, tape, (app.settings.text(Settings.AGENT_PAUSE).toIntOrNull() ?: SpeechCutter.TALK_END_MILLIS).coerceIn(500, 4_000)) { fetch(call, it) }
         var outcome: Outcome? = null
         try {
             wire.open()

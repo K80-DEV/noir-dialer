@@ -66,6 +66,8 @@ class Settings(context: Context) {
         const val AGENT_SIMS = "agent_sims"
         /** Services on the internet that may get what callers say. */
         const val AGENT_AGREED = "agent_agreed"
+        /** How long a caller may pause before the agent answers, in milliseconds. */
+        const val AGENT_PAUSE = "agent_pause"
         const val AGENT_MUTE = "agent_mute"
         const val AGENT_TAPE = "agent_tape"
         const val AGENT_TELL_TAPE = "agent_tell_tape"
