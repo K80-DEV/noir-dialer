@@ -15,14 +15,33 @@ data class AnswerSettings(
 )
 
 object AnswerRules {
-    fun plan(known: Boolean, suspect: Boolean, emergency: Boolean, otherCall: Boolean, sim: String, settings: AnswerSettings): Plan = when {
-        // Help must always get through, and nobody should be put on hold for a machine.
-        !settings.on || emergency || otherCall -> Plan.RING
+    /**
+     * Decides how to handle a ringing call.
+     * When [otherCall] is true and the user is speaking personally ([agentBusy] = false), the call rings normally.
+     * When the agent itself is handling the other call ([agentBusy] = true), a screened call may be queued silently behind it.
+     */
+    fun plan(
+        known: Boolean,
+        suspect: Boolean,
+        emergency: Boolean,
+        otherCall: Boolean,
+        sim: String,
+        settings: AnswerSettings,
+        agentBusy: Boolean = false,
+    ): Plan = when {
+        // Help must always get through, and nobody should be put on hold when the user is already speaking personally.
+        !settings.on || emergency || (otherCall && !agentBusy) -> Plan.RING
         sim.isNotEmpty() && sim in settings.sims -> Plan.SCREEN
         settings.screens == Screens.ALL || settings.screens == Screens.UNKNOWN && !known || settings.screens == Screens.SUSPECTS && suspect && !known -> Plan.SCREEN
         settings.voicemail -> Plan.RING_THEN_AGENT
         else -> Plan.RING
     }
+
+    /** True if [nowMinutes] falls inside [fromMinutes]..[untilMinutes], supporting overnight wrap-around. */
+    fun quietActive(nowMinutes: Int, fromMinutes: Int, untilMinutes: Int): Boolean =
+        if (fromMinutes == untilMinutes) false
+        else if (fromMinutes < untilMinutes) nowMinutes in fromMinutes until untilMinutes
+        else nowMinutes >= fromMinutes || nowMinutes < untilMinutes
 }
 
 /** A part of the day in which the user is busy, in minutes since midnight. */

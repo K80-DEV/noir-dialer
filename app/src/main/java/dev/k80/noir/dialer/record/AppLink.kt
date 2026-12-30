@@ -9,6 +9,7 @@ import android.os.IBinder
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,6 +19,8 @@ open class AppLink<T : Any>(private val context: Context, private val names: Lis
     enum class Trouble { MISSING, FOREIGN }
 
     private val calls: ExecutorService = Executors.newCachedThreadPool { Thread(it, "link").apply { isDaemon = true } }
+    private val lock = Any()
+    private val generation = AtomicLong(0)
     private var link: ServiceConnection? = null
 
     private fun app(): String? = names.firstOrNull { runCatching { context.packageManager.getPackageInfo(it, 0) }.isSuccess }
@@ -31,19 +34,30 @@ open class AppLink<T : Any>(private val context: Context, private val names: Lis
     suspend fun connect(millis: Long = 4_000): T? {
         if (trouble() != null) return null
         val name = app() ?: return null
-        return withTimeoutOrNull(millis) {
+        val myGen = generation.incrementAndGet()
+        val connected = withTimeoutOrNull(millis) {
             suspendCancellableCoroutine<T?> { wait ->
                 val made = object : ServiceConnection {
-                    override fun onServiceConnected(name: ComponentName, service: IBinder) { if (wait.isActive) wait.resume(open(service)) }
+                    override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                        if (generation.get() == myGen && wait.isActive) wait.resume(open(service))
+                        else if (generation.get() != myGen) runCatching { context.unbindService(this) }
+                    }
                     override fun onServiceDisconnected(name: ComponentName) = Unit
-                    override fun onNullBinding(name: ComponentName) { if (wait.isActive) wait.resume(null) }
+                    override fun onNullBinding(name: ComponentName) { if (generation.get() == myGen && wait.isActive) wait.resume(null) }
                 }
-                release()
-                link = made
+                synchronized(lock) {
+                    releaseLocked()
+                    link = made
+                }
                 val bound = runCatching { context.bindService(Intent().setClassName(name, service), made, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
                 if (!bound && wait.isActive) wait.resume(null)
+                wait.invokeOnCancellation {
+                    if (generation.get() == myGen) release(myGen)
+                }
             }
-        }.also { if (it == null) release() }
+        }
+        if (connected == null) release(myGen)
+        return connected
     }
 
     /** Asks the other app, but gives up after [seconds]. The thread that hangs is not the one of the call. */
@@ -54,7 +68,23 @@ open class AppLink<T : Any>(private val context: Context, private val names: Lis
         calls.execute { val answer = runCatching(question); if (wait.isActive) wait.resumeWith(answer) }
     }
 
+    private fun release(expectedGen: Long) {
+        synchronized(lock) {
+            if (generation.get() == expectedGen) {
+                generation.incrementAndGet()
+                releaseLocked()
+            }
+        }
+    }
+
     fun release() {
+        synchronized(lock) {
+            generation.incrementAndGet()
+            releaseLocked()
+        }
+    }
+
+    private fun releaseLocked() {
         link?.let { runCatching { context.unbindService(it) } }
         link = null
     }

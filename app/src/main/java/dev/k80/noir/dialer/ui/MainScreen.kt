@@ -3,6 +3,7 @@ package dev.k80.noir.dialer.ui
 import android.app.role.RoleManager
 import android.provider.CallLog
 import android.text.format.DateUtils
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -48,12 +49,32 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
     val recent by loaded(app.recent.last, refresh, change) { app.recent.read() }
     var ask by rememberSaveable { mutableStateOf("") }
     fun place(number: String, account: Dialer.Account? = null) { if (!dialer.call(number, account)) askPermissions() }
-    val call: (String) -> Unit = { if (app.settings.on(Settings.ASK_SIM) && !dialer.emergency(it) && dialer.accounts().size > 1) ask = it else place(it) }
-    if (ask.isNotEmpty()) AlertDialog({ ask = "" }, {}, title = { Text(stringResource(R.string.which_sim)) }, text = {
-        Column { for (sim in dialer.accounts()) Button({ val number = ask; ask = ""; place(number, sim) }, Modifier.fillMaxWidth()) { Text(sim.name.ifEmpty { sim.handle.id }) } }
-    })
+    val call: (String) -> Unit = { number ->
+        val accounts = dialer.accounts()
+        val hasDefault = app.settings.text(Settings.DEFAULT_SIM).let { key -> key.isNotEmpty() && accounts.any { it.key == key } }
+        if (app.settings.on(Settings.ASK_SIM) && !hasDefault && !dialer.emergency(number) && accounts.size > 1) ask = number
+        else place(number)
+    }
+    val pickSim: (String) -> Unit = { number ->
+        if (dialer.accounts().size > 1 && !dialer.emergency(number)) ask = number else place(number)
+    }
+    if (ask.isNotEmpty()) {
+        val accounts = dialer.accounts()
+        val defaultKey = app.settings.text(Settings.DEFAULT_SIM)
+        SimPickerDialog(
+            accounts = accounts,
+            defaultKey = defaultKey,
+            numberLabel = ask,
+            onDismiss = { ask = "" },
+            onConfirm = { sim ->
+                val number = ask
+                ask = ""
+                place(number, sim)
+            },
+        )
+    }
     var chosen by rememberSaveable { mutableStateOf("") }
-    if (chosen.isNotEmpty()) NumberSheet(app, chosen, change, call) { chosen = "" }
+    if (chosen.isNotEmpty()) NumberSheet(app, chosen, change, call, onPickSim = pickSim) { chosen = "" }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) tab = Tab.KEYS }
     LaunchedEffect(openUpdates) { if (openUpdates > 0) tab = Tab.SETTINGS }
     Scaffold(bottomBar = {
@@ -64,7 +85,11 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
             if (!main) Setup(R.string.make_default) { askRole(RoleManager.ROLE_DIALER) }
             else if (remember(refresh) { !holds(RoleManager.ROLE_CALL_SCREENING) }) Setup(R.string.make_screening) { askRole(RoleManager.ROLE_CALL_SCREENING) }
             when (tab) {
-                Tab.KEYS -> Keys(typed, onTyped, { dialer.voicemail() }, call)
+                Tab.KEYS -> {
+                    val accounts = remember(refresh, change, tab) { dialer.accounts() }
+                    val defaultName = accounts.firstOrNull { it.key == app.settings.text(Settings.DEFAULT_SIM) }?.name
+                    Keys(typed, onTyped, { dialer.voicemail() }, call, accounts.size > 1, defaultName, pickSim)
+                }
                 Tab.RECENT -> Recents(recent, call) { chosen = it }
                 Tab.PEOPLE -> Contacts(app, refresh, call) { chosen = it }
                 Tab.MESSAGES -> {
@@ -89,8 +114,17 @@ private fun Setup(text: Int, onClick: () -> Unit) = Card(Modifier.fillMaxWidth()
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColumnScope.Keys(typed: String, onTyped: (String) -> Unit, voicemail: () -> Unit, call: (String) -> Unit) = Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp).weight(1f)) {
+private fun ColumnScope.Keys(
+    typed: String,
+    onTyped: (String) -> Unit,
+    voicemail: () -> Unit,
+    call: (String) -> Unit,
+    multiSim: Boolean = false,
+    defaultSimName: String? = null,
+    onPickSim: (String) -> Unit = call,
+) = Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp).weight(1f)) {
     Spacer(Modifier.weight(1f))
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(typed, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.StartEllipsis)
@@ -111,9 +145,41 @@ private fun ColumnScope.Keys(typed: String, onTyped: (String) -> Unit, voicemail
             }
         }
     }
-    Button({ call(typed) }, Modifier.align(Alignment.CenterHorizontally).padding(16.dp).height(56.dp), enabled = typed.isNotEmpty()) {
-        Icon(painterResource(R.drawable.ic_call), null)
-        Text(stringResource(R.string.call), Modifier.padding(start = 8.dp))
+    Row(
+        Modifier.align(Alignment.CenterHorizontally).padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            color = if (typed.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (typed.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = ButtonDefaults.shape,
+            modifier = Modifier
+                .height(56.dp)
+                .combinedClickable(
+                    enabled = typed.isNotEmpty(),
+                    onClick = { call(typed) },
+                    onLongClick = { if (multiSim) onPickSim(typed) else call(typed) },
+                ),
+        ) {
+            Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_call), null)
+                Text(stringResource(R.string.call), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        if (multiSim) {
+            OutlinedButton(
+                onClick = { if (typed.isNotEmpty()) onPickSim(typed) },
+                enabled = typed.isNotEmpty(),
+                modifier = Modifier.height(56.dp),
+            ) {
+                Text(
+                    defaultSimName?.ifBlank { stringResource(R.string.sim_choose_short) } ?: stringResource(R.string.sim_choose_short),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

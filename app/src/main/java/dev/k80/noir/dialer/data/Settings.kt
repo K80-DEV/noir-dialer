@@ -22,11 +22,26 @@ class Settings(context: Context) {
     fun list(key: String) = store.getStringSet(key, null).orEmpty().toList().sorted()
     fun set(key: String, value: List<String>) = store.edit { putStringSet(key, value.toSet()) }
 
+    /** Order-preserving string list (SharedPreferences string sets are unordered). */
+    fun orderedList(key: String): List<String> = text(key).split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+    fun setOrderedList(key: String, value: List<String>) = set(key, value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n"))
+
     fun blocking(data: PhoneData) = BlockSettings(data.blocks().map { it.second }, data.allowed(), on(BLOCK_HIDDEN), on(BLOCK_UNKNOWN), on(BLOCK_SPAM))
 
     fun suspects() = SuspectSettings(on(NEIGHBOURS), on(WAVES), on(TWICE), list(OWN_NUMBERS))
 
-    fun answering() = AnswerSettings(on(AGENT_ON), Screens.entries.firstOrNull { it.name == text(AGENT_SCREENS) } ?: Screens.NOBODY, on(AGENT_VOICEMAIL), list(AGENT_SIMS))
+    fun answering(): AnswerSettings {
+        val base = Screens.entries.firstOrNull { it.name == text(AGENT_SCREENS) } ?: Screens.NOBODY
+        val now = java.time.LocalTime.now()
+        val minutes = now.hour * 60 + now.minute
+        val quiet = on(AGENT_QUIET_ON) && dev.k80.noir.dialer.rules.AnswerRules.quietActive(
+            minutes,
+            text(AGENT_QUIET_FROM, "1320").toIntOrNull() ?: 1320,
+            text(AGENT_QUIET_UNTIL, "420").toIntOrNull() ?: 420,
+        )
+        val effective = if (quiet && (base == Screens.NOBODY || base == Screens.SUSPECTS)) Screens.UNKNOWN else base
+        return AnswerSettings(on(AGENT_ON), effective, on(AGENT_VOICEMAIL), list(AGENT_SIMS))
+    }
 
     fun recording() = RecordSettings(
         RecordWhom.entries.firstOrNull { it.name == text(RECORD_WHOM) } ?: RecordWhom.NOBODY,
@@ -46,7 +61,7 @@ class Settings(context: Context) {
 
     companion object {
         /** What only means something on this phone and now, or what a file must not decide. */
-        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS)
+        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS, DEFAULT_SIM, SIM_ORDER)
         const val HOME_ON = "home_on"
         const val HOME_ACT = "home_act"
         const val BLOCK_HIDDEN = "block_hidden"
@@ -64,6 +79,9 @@ class Settings(context: Context) {
         const val AGENT_VOICEMAIL = "agent_voicemail"
         const val AGENT_SECONDS = "agent_seconds"
         const val AGENT_SIMS = "agent_sims"
+        const val AGENT_QUIET_ON = "agent_quiet_on"
+        const val AGENT_QUIET_FROM = "agent_quiet_from"
+        const val AGENT_QUIET_UNTIL = "agent_quiet_until"
         /** Services on the internet that may get what callers say. */
         const val AGENT_AGREED = "agent_agreed"
         /** How long a caller may pause before the agent answers, in milliseconds. */
@@ -86,6 +104,8 @@ class Settings(context: Context) {
         const val REDIAL = "redial"
         const val REDIAL_SECONDS = "redial_seconds"
         const val ASK_SIM = "ask_sim"
+        const val DEFAULT_SIM = "default_sim"
+        const val SIM_ORDER = "sim_order"
         const val UPLOAD_ANY_NET = "upload_any_net"
         const val CARRIER_VOICEMAIL = "carrier_voicemail"
         const val TRANSCRIBE = "transcribe"

@@ -17,15 +17,21 @@ class UpdateCheckJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (!DialerUpdates.enabled(this)) return false
         work = CoroutineScope(Dispatchers.Main).launch {
+            var retry = false
             try {
                 val release = withContext(Dispatchers.IO) { DialerUpdates.check() }
-                if (release != null && DialerUpdates.enabled(this@UpdateCheckJob)) notifyUpdate(release.tag)
+                if (release != null && DialerUpdates.enabled(this@UpdateCheckJob)) {
+                    notifyUpdate(release.tag)
+                } else if (release == null) {
+                    withContext(Dispatchers.IO) { DialerUpdates.cleanReady(this@UpdateCheckJob) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // A manual check reports errors. The next periodic run can retry.
+                // Transient network or GitHub failure: ask JobScheduler to back off and retry.
+                retry = true
             }
-            jobFinished(params, false)
+            jobFinished(params, retry)
         }
         return true
     }

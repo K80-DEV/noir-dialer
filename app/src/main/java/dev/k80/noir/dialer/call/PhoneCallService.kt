@@ -64,9 +64,19 @@ class PhoneCallService : InCallService() {
         if (state(call) == Call.STATE_RINGING) {
             val entry = entries.getValue(call)
             val suspect = call.details.extras?.getBoolean(Call.EXTRA_SILENT_RINGING_REQUESTED) == true
-            val plan = AnswerRules.plan(label != null, suspect || entry.spam, emergency, entries.size > 1, call.details.accountHandle?.id.orEmpty(), app.settings.answering())
+            val otherCall = entries.size > 1
+            val agentBusy = app.agent.busy()
+            val plan = AnswerRules.plan(
+                known = label != null,
+                suspect = suspect || entry.spam,
+                emergency = emergency,
+                otherCall = otherCall,
+                sim = call.details.accountHandle?.id.orEmpty(),
+                settings = app.settings.answering(),
+                agentBusy = agentBusy,
+            )
             entry.silent = suspect
-            // The agent can only speak into calls of a SIM so far.
+            // The agent can only speak into calls of a SIM so far. If busy with another call, it queues silently.
             if (sip(call.details) == null && app.agent.offered(live(call, entry), plan)) entry.silent = true
         }
         // Android shows a ringing call through its notification. Everything else opens at once, and before anything that could fail.

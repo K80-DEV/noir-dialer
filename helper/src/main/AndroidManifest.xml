@@ -2,6 +2,8 @@
     <!-- Only an app signed with the same key gets this. Both apps name it, so either can be installed first. -->
     <permission android:name="dev.k80.noir.dialer.permission.HELPER" android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.hamondev.shevery" />
@@ -21,5 +23,11 @@
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku;${applicationId}.shevery" android:enabled="true" android:exported="true"
             android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <meta-data android:name="com.hamondev.shevery.client.PRIVILEGED_API_SUPPORT" android:value="true" />
+        <receiver android:name=".HelperBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

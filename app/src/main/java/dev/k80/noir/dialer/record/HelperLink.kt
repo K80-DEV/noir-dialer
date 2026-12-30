@@ -18,6 +18,15 @@ class HelperLink(context: Context) : AppLink<IPhoneHelper>(context, listOf(PACKA
         }
     }
 
+    /** True agent-audio readiness (does not count recording-only BackupEar on helper v4+). */
+    suspend fun agentState(): Int {
+        if (trouble() != null) return 1
+        val helper = connect(5_000) ?: return 3
+        val version = ask(3) { helper.version() } ?: return 3
+        if (version < 3) return 3
+        return ask(9) { if (version >= 4) helper.agentAccess() else helper.state() } ?: 3
+    }
+
     companion object {
         const val PACKAGE = "dev.k80.noir.dialer.helper"
     }

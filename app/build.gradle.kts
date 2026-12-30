@@ -12,8 +12,8 @@ android {
         applicationId = "dev.k80.noir.dialer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.6"
+        versionCode = 8
+        versionName = "0.5.7"
     }
     // Only phones with 64 bits, as with NOIR. Every other kind would add another 35 MB.
     defaultConfig.ndk.abiFilters += "arm64-v8a"

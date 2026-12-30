@@ -35,7 +35,18 @@ class CallActivity : ComponentActivity() {
                 if (calls.isEmpty()) { delay(800); finishAndRemoveTask() }
             }
             NoirTheme(Look.entries.firstOrNull { it.name == app.settings.text("look") } ?: Look.NEON) {
-                CallScreen(calls, null, recording, app.agent, app.settings.on(Settings.AGENT_ON), app.pictures, onAdd = { startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.ADD_CALL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }, outputs = audio, onRecord = { if (recording.recording) app.recorder.stop(recording.call) else app.recorder.start(it.taped) })
+                CallScreen(
+                    calls = calls,
+                    audio = null,
+                    recording = recording,
+                    agent = app.agent,
+                    agentOn = app.settings.on(Settings.AGENT_ON),
+                    pictures = app.pictures,
+                    data = app.data,
+                    onAdd = { startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.ADD_CALL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
+                    outputs = audio,
+                    onRecord = { if (recording.recording) app.recorder.stop(recording.call) else app.recorder.start(it.taped) },
+                )
             }
         }
     }

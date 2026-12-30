@@ -2,6 +2,9 @@ package dev.k80.noir.dialer.ui
 
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -24,9 +27,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.agent.CallAgent
 import dev.k80.noir.dialer.call.Calls
@@ -34,13 +39,29 @@ import dev.k80.noir.dialer.call.CallRoutes
 import dev.k80.noir.dialer.call.OutputType
 import dev.k80.noir.dialer.call.Dialer
 import dev.k80.noir.dialer.call.LiveCall
+import dev.k80.noir.dialer.data.Note
+import dev.k80.noir.dialer.data.PhoneData
 import dev.k80.noir.dialer.data.Pictures
+import dev.k80.noir.dialer.data.Settings
 import dev.k80.noir.dialer.record.CallRecorder
 import dev.k80.noir.dialer.sip.SipConnections
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
-fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRecorder.State, agent: CallAgent, agentOn: Boolean, pictures: Pictures? = null, onAdd: () -> Unit = {}, outputs: CallRoutes = CallRoutes.legacy(audio), onRecord: (LiveCall) -> Unit) {
+fun CallScreen(
+    calls: List<LiveCall>,
+    audio: CallAudioState?,
+    recording: CallRecorder.State,
+    agent: CallAgent,
+    agentOn: Boolean,
+    pictures: Pictures? = null,
+    onAdd: () -> Unit = {},
+    outputs: CallRoutes = CallRoutes.legacy(audio),
+    data: PhoneData? = null,
+    onRecord: (LiveCall) -> Unit,
+) {
     val talk by agent.state.collectAsState()
     val call = Calls.front(calls)
     val rest by Calls.rest.collectAsState()
@@ -56,7 +77,22 @@ fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRec
                 return@Column
             }
             for (other in calls.filter { it.id != call.id && !it.over }) Waiting(other)
+            if (talk.queuedCount > 0) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.agent_queued_calls, talk.queuedCount),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
             var keys by rememberSaveable { mutableStateOf(false) }
+            var notesOpen by remember(call.id) { mutableStateOf(false) }
             // Stays in place while a long talk below it scrolls.
             Text(call.name.ifEmpty { stringResource(R.string.hidden_number) }, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -68,6 +104,17 @@ fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRec
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(status(call), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                if (data != null && call.number.isNotEmpty()) {
+                    val ver by data.version.collectAsState()
+                    val noteCount by loaded(0, call.number, ver) { data.notes(call.number).size }
+                    if (noteCount > 0) {
+                        AssistChip(
+                            onClick = { notesOpen = true },
+                            label = { Text(stringResource(R.string.call_notes_badge, noteCount)) },
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
                 if (recording.recording) Text("● " + stringResource(R.string.recording), color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 8.dp))
                 if (recording.problem.isNotEmpty()) Text(recording.problem, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
                 val agentActive = talk.call == call.id && talk.phase != CallAgent.Phase.IDLE
@@ -79,11 +126,14 @@ fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRec
                 Spacer(Modifier.height(24.dp))
                 rest?.takeIf { it.first == call.id }?.let { (_, digits) -> Button({ call.call.postDialContinue(true); Calls.rest.value = null }) { Text(stringResource(R.string.send_digits, digits)) } }
                 if (call.state == Call.STATE_SELECT_PHONE_ACCOUNT) Sims(call)
-                else if (!call.ringing) if (keys) ToneKeys(call) else Actions(call, outputs, recording, onAdd, if (agentActive) null else onRecord)
+                else if (!call.ringing) if (keys) ToneKeys(call) else Actions(call, outputs, recording, onAdd, if (agentActive) null else onRecord, data, notesOpen) { notesOpen = true }
             }
             if (call.ringing) Ringing(call) else Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 12.dp), Arrangement.SpaceEvenly, Alignment.Top) {
                 Action(R.string.keypad, R.drawable.ic_keys, keys) { keys = !keys }
                 Round(stringResource(R.string.hang_up), DANGER) { Calls.hangUp(call) }
+            }
+            if (notesOpen && data != null && call.number.isNotEmpty()) {
+                CallNotesDialog(call, data) { notesOpen = false }
             }
         }
     }
@@ -113,12 +163,55 @@ fun duration(seconds: Long): String {
     return if (all >= 3600) "${all / 3600}:$rest" else rest
 }
 
-/** Android asks which SIM to use, if there is no fixed one. */
+/** Android asks which SIM to use, if there is no fixed one. Spacious cards + confirm prevent accidental taps. */
 @Composable
 private fun Sims(call: LiveCall) {
     val context = LocalContext.current
-    Text(stringResource(R.string.which_sim), Modifier.padding(bottom = 8.dp))
-    for (sim in remember { Dialer(context).accounts() }) Button({ call.call.phoneAccountSelected(sim.handle, false) }, Modifier.widthIn(max = 420.dp).fillMaxWidth()) { Text(sim.name.ifEmpty { sim.handle.id }) }
+    val accounts = remember { Dialer(context).accounts() }
+    val defaultKey = remember { PhoneApp.of(context).settings.text(Settings.DEFAULT_SIM) }
+    var selectedKey by remember(accounts, defaultKey) {
+        mutableStateOf(accounts.firstOrNull { it.key == defaultKey }?.key ?: accounts.firstOrNull()?.key.orEmpty())
+    }
+    Text(stringResource(R.string.which_sim), Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        accounts.forEachIndexed { index, sim ->
+            val selected = sim.key == selectedKey
+            val isDefault = defaultKey.isNotEmpty() && sim.key == defaultKey
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth().clickable { selectedKey = sim.key },
+                border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = CardDefaults.outlinedCardColors(
+                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+                ),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(sim.name.ifEmpty { sim.handle.id }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (isDefault) Text(stringResource(R.string.sim_default_badge), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    RadioButton(selected = selected, onClick = { selectedKey = sim.key })
+                }
+            }
+        }
+        val chosen = accounts.firstOrNull { it.key == selectedKey }
+        Button(
+            onClick = { chosen?.let { call.call.phoneAccountSelected(it.handle, false) } },
+            enabled = chosen != null,
+            modifier = Modifier.fillMaxWidth().height(52.dp).padding(top = 4.dp),
+        ) {
+            Text(stringResource(R.string.call))
+        }
+    }
 }
 
 @Composable
@@ -160,12 +253,22 @@ private fun Round(label: String, color: Color, onClick: () -> Unit) = Column(hor
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(call: LiveCall, audio: CallRoutes, recording: CallRecorder.State, onAdd: () -> Unit, onRecord: ((LiveCall) -> Unit)?) {
+private fun Actions(
+    call: LiveCall,
+    audio: CallRoutes,
+    recording: CallRecorder.State,
+    onAdd: () -> Unit,
+    onRecord: ((LiveCall) -> Unit)?,
+    data: PhoneData? = null,
+    notesOpen: Boolean = false,
+    onOpenNotes: () -> Unit = {},
+) {
     var mergeMenu by remember(call.id) { mutableStateOf(false) }
     var manage by remember(call.id) { mutableStateOf(false) }
     FlowRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(16.dp), maxItemsInEachRow = 3) {
         Action(R.string.mute, R.drawable.ic_mute, audio.muted) { Calls.mute(!audio.muted) }
         AudioOutput(audio)
+        if (data != null && call.number.isNotEmpty()) Action(R.string.call_notes, R.drawable.ic_messages, notesOpen, onOpenNotes)
         if (call.state == Call.STATE_ACTIVE && !call.emergency) MicrophoneOptions(call)
         if (onRecord != null && !call.emergency && call.state == Call.STATE_ACTIVE) Action(R.string.record, R.drawable.ic_record, recording.recording) { onRecord(call) }
         if (call.canHold || call.held) Action(if (call.held) R.string.resume else R.string.hold, R.drawable.ic_hold, call.held) { Calls.hold(call) }
@@ -210,6 +313,67 @@ private fun Actions(call: LiveCall, audio: CallRoutes, recording: CallRecorder.S
         },
     )
 }
+
+/** Quick notes during an active call, saved to the caller's number and visible later in NumberSheet. */
+@Composable
+private fun CallNotesDialog(call: LiveCall, data: PhoneData, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var draft by rememberSaveable(call.id) { mutableStateOf("") }
+    val version by data.version.collectAsState()
+    val notes by loaded(emptyList(), call.number, version) { data.notes(call.number) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.call_notes_title, call.name.ifEmpty { call.number })) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.note_or_reminder)) },
+                    minLines = 2,
+                    maxLines = 5,
+                )
+                Button(
+                    enabled = draft.isNotBlank(),
+                    onClick = {
+                        val words = draft.trim()
+                        draft = ""
+                        scope.launch(Dispatchers.IO) {
+                            data.save(Note(0, call.number, words, System.currentTimeMillis()))
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(stringResource(R.string.save_note))
+                }
+                if (notes.isEmpty()) {
+                    Text(
+                        stringResource(R.string.call_notes_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    for (note in notes) {
+                        Entry(
+                            DateUtils.formatDateTime(context, note.at, NOTE_WHEN),
+                            note.text,
+                        ) { scope.launch(Dispatchers.IO) { data.removeNote(note.id) } }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) }
+        },
+    )
+}
+
+private const val NOTE_WHEN = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL
 
 /** To a number, or to the other person on the line. */
 @Composable

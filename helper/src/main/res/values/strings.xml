@@ -32,4 +32,7 @@
     <string name="backup_on">The backup is on.</string>
     <string name="backup_open">Turn on in Android\'s settings</string>
     <string name="backup_microphone">Allow the microphone</string>
+    <string name="recovery_channel">Helper recovery</string>
+    <string name="recovery_title">Shevery or Shizuku is unreachable</string>
+    <string name="recovery_text">Tap to open Shevery or Shizuku. The agent cannot answer calls until it is running (BackupEar only covers recording).</string>
 </resources>

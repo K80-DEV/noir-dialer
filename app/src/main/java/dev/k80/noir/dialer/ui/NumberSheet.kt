@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
+import dev.k80.noir.dialer.call.Dialer
 import dev.k80.noir.dialer.call.Reminders
 import dev.k80.noir.dialer.data.Note
 import dev.k80.noir.dialer.data.Settings
@@ -30,10 +31,11 @@ import kotlinx.coroutines.launch
 /** Everything about one number: call, label, block, notes and reminders. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Unit, close: () -> Unit) {
+fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Unit, onPickSim: ((String) -> Unit)? = null, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     fun work(act: () -> Unit) { scope.launch(Dispatchers.IO) { act() } }
+    val multiSim = remember { Dialer(context).accounts().size > 1 }
     val contact by loaded<String?>(null, number) { app.people.name(number) }
     val tag by loaded("", number, change) { app.data.tag(number).orEmpty() }
     val blocks by loaded(emptyList(), number, change) { app.data.blocks().filter { Numbers.relaxed(it.second.number, number) } }
@@ -47,6 +49,9 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
             if (contact != null || tag.isNotEmpty()) Text(number, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ call(number); close() }) { Text(stringResource(R.string.call)) }
+                if (multiSim && onPickSim != null) {
+                    OutlinedButton({ onPickSim(number); close() }) { Text(stringResource(R.string.call_with_sim)) }
+                }
                 OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }) { Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock)) }
                 OutlinedButton({
                     val today = LocalDate.now()

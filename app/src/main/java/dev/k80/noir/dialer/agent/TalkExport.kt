@@ -7,11 +7,11 @@ import java.time.format.DateTimeFormatter
 
 /** The calls as a table, for example for a complaint about a company that does not stop. */
 object TalkExport {
-    fun csv(talks: List<Talk>, zone: ZoneId = ZoneId.systemDefault()): String = buildString {
-        append("time,number,caller,company,asked_for,reason,message,result,words\r\n")
+    fun csv(talks: List<Talk>, zone: ZoneId = ZoneId.systemDefault(), notesByNumber: Map<String, String> = emptyMap()): String = buildString {
+        append("time,number,caller,company,asked_for,reason,message,result,words,notes\r\n")
         for (talk in talks) append(listOf(
             DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(Instant.ofEpochMilli(talk.at).atZone(zone).withNano(0)), talk.number, talk.facts.name, talk.facts.company, talk.facts.asksFor, talk.facts.reason, talk.facts.message,
-            talk.ending.name.lowercase(), talk.text,
+            talk.ending.name.lowercase(), talk.text, notesByNumber[talk.number].orEmpty(),
         ).joinToString(",", transform = ::cell)).append("\r\n")
     }
 

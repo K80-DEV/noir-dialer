@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -41,10 +43,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Puts the agent on a call: gets NOIR and the helper ready, answers, lets it talk, and keeps what was said. */
 class CallAgent(private val context: Context) {
     enum class Phase { IDLE, PREPARING, TALKING, ASKING_USER }
-    data class State(val call: Int = 0, val phase: Phase = Phase.IDLE, val lines: List<Line> = emptyList(), val facts: Facts = Facts(), val problem: String = "")
+    data class State(
+        val call: Int = 0,
+        val phase: Phase = Phase.IDLE,
+        val lines: List<Line> = emptyList(),
+        val facts: Facts = Facts(),
+        val problem: String = "",
+        val queuedCount: Int = 0,
+    )
 
     class NotReady(message: String) : IOException(message)
     private class Ready(val talk: INoirTalk, val info: NoirInfo, val helper: IPhoneHelper)
+    private class QueuedCall(val call: LiveCall, val role: Role)
 
     val state = MutableStateFlow(State())
     val noir = NoirLink(context)
@@ -64,8 +74,46 @@ class CallAgent(private val context: Context) {
     @Volatile private var taken = false
     @Volatile private var asking: CompletableDeferred<Boolean>? = null
     private val waiting = HashMap<Int, Job>()
+    private val queue = ArrayDeque<QueuedCall>()
 
     fun handles(call: Int) = holder == call && job?.isActive == true
+
+    /** True while the agent is actively preparing, talking, or checking with the user on a call. */
+    fun busy(): Boolean = job?.isActive == true
+
+    /** Runs the same readiness check as an incoming call and reports timing without touching Telecom. */
+    suspend fun dryRun(): String {
+        if (busy()) return "Agent is currently on a call."
+        val startAll = System.currentTimeMillis()
+        val helperLine = run {
+            val t0 = System.currentTimeMillis()
+            val trouble = helper.trouble()
+            if (trouble != null) return@run "Helper: $trouble"
+            val ear = helper.connect(5_000) ?: return@run "Helper: unreachable (${System.currentTimeMillis() - t0} ms)"
+            try {
+                val ver = withTimeoutOrNull(3_000) { helper.wait { ear.version() } } ?: return@run "Helper: version timeout"
+                val code = withTimeoutOrNull(9_000) { helper.wait { if (ver >= 4) ear.agentAccess() else ear.state() } } ?: 3
+                val label = when (code) { 0 -> "ready"; 1 -> "manager unreachable"; 2 -> "permission denied"; else -> "audio service unavailable" }
+                "Helper v$ver: $label (${System.currentTimeMillis() - t0} ms)"
+            } finally {
+                helper.release()
+            }
+        }
+        val noirLine = run {
+            val t0 = System.currentTimeMillis()
+            val talk = noir.connect(8_000) ?: return@run "NOIR: unreachable (${System.currentTimeMillis() - t0} ms)"
+            try {
+                val info = withTimeoutOrNull(12_000) { noir.info(talk) } ?: return@run "NOIR: timed out (${System.currentTimeMillis() - t0} ms)"
+                val missing = if (info.missing.isEmpty()) "all models ready" else "missing: ${info.missing.joinToString()}"
+                "NOIR: $missing (${System.currentTimeMillis() - t0} ms)"
+            } finally {
+                noir.release()
+            }
+        }
+        return "$helperLine
+$noirLine
+Total: ${System.currentTimeMillis() - startAll} ms"
+    }
 
     /** For a call that has just begun to ring. True if it should stay silent for now. */
     fun offered(call: LiveCall, plan: Plan): Boolean {
@@ -100,6 +148,10 @@ class CallAgent(private val context: Context) {
 
     fun gone(call: Int) {
         synchronized(waiting) { waiting.remove(call)?.cancel() }
+        synchronized(queue) {
+            queue.removeAll { it.call.id == call }
+            state.update { it.copy(queuedCount = queue.size) }
+        }
         if (holder == call) { asking?.complete(false); job?.cancel() }
     }
 
@@ -107,10 +159,20 @@ class CallAgent(private val context: Context) {
 
     @Synchronized
     private fun start(call: LiveCall, role: Role) {
-        if (call.emergency || job?.isActive == true) return
+        if (call.emergency) return
+        if (job?.isActive == true) {
+            if (holder != call.id) {
+                synchronized(queue) {
+                    if (queue.none { it.call.id == call.id }) queue.addLast(QueuedCall(call, role))
+                    state.update { it.copy(queuedCount = queue.size) }
+                }
+            }
+            return
+        }
         holder = call.id
         taken = false
-        state.value = State(call.id, Phase.PREPARING)
+        val queuedNow = synchronized(queue) { queue.size }
+        state.value = State(call.id, Phase.PREPARING, queuedCount = queuedNow)
         job = scope.launch {
             var problem = ""
             try {
@@ -128,40 +190,61 @@ class CallAgent(private val context: Context) {
                     noir.release()
                     helper.release()
                     if (now(call.id)?.ringing == false) { Calls.mute(false); backToUser(call.id) }
-                    state.update { it.copy(phase = Phase.IDLE, problem = problem) }
+                    val next = drainNextQueued()
+                    state.update { it.copy(phase = Phase.IDLE, problem = problem, queuedCount = synchronized(queue) { queue.size }) }
                     // Whatever fails, a person at the other end must not be lost.
                     if (problem.isNotEmpty() && now(call.id)?.ringing == true) ringLoud(call.id)
+                    if (next != null) start(next.first, next.second)
                 }
             }
         }
     }
 
-    /** Whether the agent could answer now. Throws what is missing. */
-    private suspend fun ready(): Ready {
+    private fun drainNextQueued(): Pair<LiveCall, Role>? = synchronized(queue) {
+        while (queue.isNotEmpty()) {
+            val candidate = queue.removeFirst()
+            val live = now(candidate.call.id)
+            if (live != null && (candidate.role == Role.HANDED || live.ringing)) {
+                return live to candidate.role
+            }
+        }
+        null
+    }
+
+    /** Whether the agent could answer now. Checks helper and NOIR in parallel to cut cold-start latency. */
+    private suspend fun ready(): Ready = coroutineScope {
         fun no(text: Int, vararg what: Any): Nothing = throw NotReady(context.getString(text, *what))
         when (helper.trouble()) {
             AppLink.Trouble.MISSING -> no(R.string.helper_missing)
             AppLink.Trouble.FOREIGN -> no(R.string.helper_foreign)
             null -> Unit
         }
-        val ear = helper.connect() ?: no(R.string.record_no_answer)
-        val version = withTimeoutOrNull(3_000) { helper.wait { ear.version() } } ?: no(R.string.record_no_answer)
-        if (version < 3) no(R.string.helper_old)
-        val access = withTimeoutOrNull(11_000) {
-            helper.wait { if (version >= 4) ear.agentAccess() else ear.state() }
-        } ?: no(R.string.agent_helper_audio_unavailable)
-        when (access) {
-            0 -> Unit
-            1 -> no(R.string.agent_helper_manager_unreachable)
-            2 -> no(R.string.agent_helper_permission)
-            else -> no(R.string.agent_helper_audio_unavailable)
+        val helperTask = async {
+            val ear = helper.connect(5_000) ?: no(R.string.record_no_answer)
+            val version = withTimeoutOrNull(3_000) { helper.wait { ear.version() } } ?: no(R.string.record_no_answer)
+            if (version < 3) no(R.string.helper_old)
+            val access = withTimeoutOrNull(9_000) {
+                helper.wait { if (version >= 4) ear.agentAccess() else ear.state() }
+            } ?: no(R.string.agent_helper_audio_unavailable)
+            when (access) {
+                0 -> Unit
+                1 -> no(R.string.agent_helper_manager_unreachable)
+                2 -> no(R.string.agent_helper_permission)
+                else -> no(R.string.agent_helper_audio_unavailable)
+            }
+            ear
         }
-        val talk = noir.connect(8_000) ?: no(R.string.noir_missing)
-        val info = withTimeoutOrNull(15_000) { noir.info(talk) } ?: no(R.string.noir_silent)
-        if (info.missing.isNotEmpty()) no(R.string.noir_incomplete, info.missing.joinToString())
-        val unknown = info.online - app.settings.list(Settings.AGENT_AGREED).toSet()
-        if (unknown.isNotEmpty()) no(R.string.noir_not_agreed, unknown.joinToString())
-        return Ready(talk, info, ear)
+        val noirTask = async {
+            val talk = noir.connect(8_000) ?: no(R.string.noir_missing)
+            val info = withTimeoutOrNull(12_000) { noir.info(talk) } ?: no(R.string.noir_silent)
+            if (info.missing.isNotEmpty()) no(R.string.noir_incomplete, info.missing.joinToString())
+            val unknown = info.online - app.settings.list(Settings.AGENT_AGREED).toSet()
+            if (unknown.isNotEmpty()) no(R.string.noir_not_agreed, unknown.joinToString())
+            talk to info
+        }
+        val ear = helperTask.await()
+        val (talk, info) = noirTask.await()
+        Ready(talk, info, ear)
     }
 
     private suspend fun talk(call: LiveCall, role: Role) {

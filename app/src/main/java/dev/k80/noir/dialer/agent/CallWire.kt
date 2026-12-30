@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import dev.k80.noir.dialer.link.IPhoneHelper
 import dev.k80.noir.dialer.record.HelperLink
 import dev.k80.noir.talk.INoirTalk
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import kotlin.concurrent.thread
@@ -24,6 +25,7 @@ class CallWire(
     private val sentences = Channel<ByteArray>(Channel.UNLIMITED)
     private var input: InputStream? = null
     @Volatile private var speaking = 0
+    @Volatile private var voiceOut: ParcelFileDescriptor? = null
 
     suspend fun open() {
         val (from, to) = ParcelFileDescriptor.createPipe()
@@ -59,10 +61,15 @@ class CallWire(
         while (true) {
             val next = withTimeoutOrNull(millis) { sentences.receiveCatching() }
             if (next == null) { if (speaking > 0) continue else return null }
-            var sound = next.getOrNull() ?: throw IOException("The sound of the call ended.")
+            val first = next.getOrNull() ?: throw IOException("The sound of the call ended.")
             // What was said while the last sentence was being understood belongs together.
-            while (true) sound += sentences.tryReceive().getOrNull() ?: break
-            return noir.hear(talk, sound.takeLast(MOST))
+            val buffer = ByteArrayOutputStream(first.size)
+            buffer.write(first)
+            while (true) {
+                val more = sentences.tryReceive().getOrNull() ?: break
+                buffer.write(more)
+            }
+            return noir.hear(talk, buffer.toByteArray().takeLast(MOST))
         }
     }
 
@@ -76,6 +83,7 @@ class CallWire(
             val rate = head.foldIndexed(0) { i, all, byte -> all or ((byte.toInt() and 0xFF) shl (8 * i)) }
             if (rate !in 8_000..48_000) throw IOException("No voice")
             val (from, to) = ParcelFileDescriptor.createPipe()
+            voiceOut = to
             val spoken = async { link.wait { from.use { helper.speak(it, rate) } } }
             thread(name = "voice out") {
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
@@ -99,10 +107,13 @@ class CallWire(
             if (interrupted) {
                 link.wait { helper.stopSpeaking() }
                 tape?.hush()
+                runCatching { voiceOut?.close() }
+                voiceOut = null
                 sound.close()
                 withTimeoutOrNull(2_000) { spoken.await() }
                 spoken.cancel()
             } else {
+                voiceOut = null
                 val problem = spoken.await()
                 if (problem.isNotEmpty()) throw IOException(problem)
             }
@@ -119,6 +130,8 @@ class CallWire(
 
     suspend fun close() {
         withTimeoutOrNull(3_000) { runCatching { link.wait { helper.stopSpeaking(); helper.stopListening() } } }
+        runCatching { voiceOut?.close() }
+        voiceOut = null
         runCatching { input?.close() }
     }
 

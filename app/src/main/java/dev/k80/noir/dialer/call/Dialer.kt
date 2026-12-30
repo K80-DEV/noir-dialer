@@ -11,6 +11,7 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.data.Settings
 import dev.k80.noir.dialer.rules.DialPlans
 import dev.k80.noir.dialer.rules.Numbers
 
@@ -23,12 +24,24 @@ class Dialer(private val context: Context) {
     private val telecom = context.getSystemService(TelecomManager::class.java)
     private fun may(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    /** Available calling accounts sorted by the user's saved [Settings.SIM_ORDER]. */
     @SuppressLint("MissingPermission")
     fun accounts(): List<Account> {
         if (!may(Manifest.permission.READ_PHONE_STATE)) return emptyList()
-        return runCatching {
+        val raw = runCatching {
             telecom.callCapablePhoneAccounts.map { Account(it.componentName.flattenToShortString() + "/" + it.id, telecom.getPhoneAccount(it)?.label?.toString().orEmpty(), it) }
         }.getOrDefault(emptyList())
+        val order = PhoneApp.of(context).settings.orderedList(Settings.SIM_ORDER)
+        if (order.isEmpty()) return raw
+        val rank = order.withIndex().associate { (idx, key) -> key to idx }
+        return raw.sortedBy { rank[it.key] ?: Int.MAX_VALUE }
+    }
+
+    /** The configured default account, if still present on the device. */
+    fun defaultAccount(): Account? {
+        val key = PhoneApp.of(context).settings.text(Settings.DEFAULT_SIM)
+        if (key.isEmpty()) return null
+        return accounts().firstOrNull { it.key == key }
     }
 
     /** Only what is a SIM. */
@@ -45,10 +58,15 @@ class Dialer(private val context: Context) {
         SECRET.matchEntire(clean)?.let { return runCatching { context.getSystemService(TelephonyManager::class.java).sendDialerSpecialCode(it.groupValues[1]) }.isSuccess }
         if (!may(Manifest.permission.CALL_PHONE)) return false
         val known = accounts()
-        val plan = DialPlans.account(clean, PhoneApp.of(context).data.plans().map { it.second }, known.map { it.key }.toSet(), emergency(clean))
-        val chosen = account ?: known.firstOrNull { it.key == plan }
+        val app = PhoneApp.of(context)
+        val isEmergency = emergency(clean)
+        val plan = DialPlans.account(clean, app.data.plans().map { it.second }, known.map { it.key }.toSet(), isEmergency)
+        val savedDefault = app.settings.text(Settings.DEFAULT_SIM)
+        val chosen = account
+            ?: known.firstOrNull { it.key == plan }
+            ?: known.firstOrNull { savedDefault.isNotEmpty() && it.key == savedDefault }
         val extras = Bundle()
-        if (chosen != null && !emergency(clean)) extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, chosen.handle)
+        if (chosen != null && !isEmergency) extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, chosen.handle)
         return runCatching { telecom.placeCall(Uri.fromParts(if ('@' in clean) "sip" else "tel", clean, null), extras) }.isSuccess
     }
 

@@ -45,16 +45,19 @@ fun MessagesPage(app: PhoneApp, change: Int, call: (String) -> Unit) {
     val talks by loaded(emptyList<Talk>(), change) { app.data.talks() }
     var open by rememberSaveable { mutableLongStateOf(0L) }
     var all by rememberSaveable { mutableStateOf(false) }
+    var spamOnly by rememberSaveable { mutableStateOf(false) }
     fun work(act: () -> Unit) { scope.launch(Dispatchers.IO) { act() } }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { place ->
-        if (place != null) work { runCatching { context.contentResolver.openOutputStream(place)?.use { it.write(TalkExport.csv(talks).toByteArray()) } } }
+        if (place != null) work { runCatching { val notesByNumber = talks.map { it.number }.filter { it.isNotEmpty() }.distinct().associateWith { num -> app.data.notes(num).joinToString(" | ") { it.text } }
+        context.contentResolver.openOutputStream(place)?.use { it.write(TalkExport.csv(talks, notesByNumber = notesByNumber).toByteArray()) } } }
     }
-    val shown = talks.filter { all || it.ending == Ending.MESSAGE || it.ending == Ending.TROUBLE || it.ending == Ending.TAKEN || it.ending == Ending.CARRIER }
+    val shown = talks.filter { if (spamOnly) (it.ending == Ending.SPAM || it.ending == Ending.SILENT) else (all || it.ending == Ending.MESSAGE || it.ending == Ending.TROUBLE || it.ending == Ending.TAKEN || it.ending == Ending.CARRIER) }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(horizontal = 12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(all, { all = !all }, { Text(stringResource(R.string.talks_all)) })
+                    FilterChip(all && !spamOnly, { all = !all; spamOnly = false }, { Text(stringResource(R.string.talks_all)) })
+                    FilterChip(spamOnly, { spamOnly = !spamOnly }, { Text(stringResource(R.string.talks_spam)) })
                     if (talks.isNotEmpty()) TextButton({ export.launch("noir-calls.csv") }) { Text(stringResource(R.string.talks_export)) }
                 }
                 if (shown.isEmpty()) Text(stringResource(R.string.no_talks), Modifier.padding(top = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -76,6 +79,7 @@ fun MessagesPage(app: PhoneApp, change: Int, call: (String) -> Unit) {
                             if (talk.number.isNotEmpty()) {
                                 TextButton({ call(talk.number) }) { Text(stringResource(R.string.call_back)) }
                                 TextButton({ work { app.data.block(BlockEntry(talk.number)) } }) { Text(stringResource(R.string.block)) }
+                                TextButton({ work { app.data.block(BlockEntry(talk.number)); app.data.removeTalk(talk.id) } }) { Text(stringResource(R.string.block_and_delete), color = MaterialTheme.colorScheme.error) }
                             }
                             val wanted = talk.facts.asksFor
                             if (wanted.isNotBlank() && wanted !in app.settings.list(Settings.AGENT_NOT_ME)) TextButton({

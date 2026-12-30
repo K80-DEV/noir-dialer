@@ -58,6 +58,13 @@ class CallsBook(private val app: PhoneApp, private val zone: ZoneId = ZoneId.sys
                 listOf(time(it.started), if (it.incoming) "incoming" else "outgoing", it.name, it.number, it.app, "${it.millis / 1000} s", it.note).filter(String::isNotEmpty).joinToString(" | ") +
                     if (it.transcript.isEmpty()) " | not written down" else "\n" + it.transcript.take(8_000)
             }
+            "notes" -> {
+                val target = Numbers.clean(search)
+                if (target.isEmpty()) return "Error: pass a phone number to read notes."
+                app.data.notes(target).asSequence().map {
+                    "${time(it.at)} | $target | ${it.text}"
+                }
+            }
             else -> return ""
         }
         val found = StringBuilder()
@@ -79,6 +86,17 @@ class CallsBook(private val app: PhoneApp, private val zone: ZoneId = ZoneId.sys
                 app.data.block(BlockEntry(clean, Match.RELAXED))
             }
             "note" -> { if (text.isBlank()) return "Error: the note is empty."; app.data.save(Note(0, clean, text.take(5_000), System.currentTimeMillis())) }
+            "note_append" -> {
+                if (text.isBlank()) return "Error: the note line is empty."
+                val line = text.trim().take(2_000)
+                val latest = app.data.notes(clean).firstOrNull()
+                if (latest == null) {
+                    app.data.save(Note(0, clean, line, System.currentTimeMillis()))
+                } else {
+                    val combined = (latest.text.trimEnd() + "\n" + line).take(5_000)
+                    app.data.save(Note(latest.id, clean, combined, System.currentTimeMillis()))
+                }
+            }
             "remind" -> { if (at < System.currentTimeMillis()) return "Error: this time is over."; Reminders(app).add(clean, text.take(500), at) }
             else -> return "Error: unknown."
         }

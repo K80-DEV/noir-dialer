@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import dev.k80.noir.dialer.BuildConfig
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,10 +24,15 @@ internal object DialerUpdates {
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     private val checker = client.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
 
-    internal data class Release(val tag: String, val name: String, val bytes: Long)
+    internal data class Release(val tag: String, val name: String, val bytes: Long, val sha256: String? = null, val notes: String = "", val helperAsset: String? = null)
 
     fun preferences(context: Context) = context.getSharedPreferences("release_updates", Context.MODE_PRIVATE)
     fun enabled(context: Context) = preferences(context).getBoolean("enabled", false)
+
+    fun cleanReady(context: Context) {
+        val folder = File(context.cacheDir, "updates/ready")
+        folder.listFiles()?.filter { it.extension == "apk" }?.forEach { it.delete() }
+    }
 
     fun setEnabled(context: Context, enabled: Boolean) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -56,7 +62,13 @@ internal object DialerUpdates {
         } ?: error("The newer release is missing its dialer APK.")
         val bytes = asset.getLong("size")
         require(bytes in 1..MAX_APK_BYTES) { "Unexpected APK size." }
-        return Release(tag, name, bytes)
+        val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
+        val helperName = "NOIR-Dialer-Helper-$tag.apk"
+        val hasHelper = (0 until assets.length()).map(assets::getJSONObject).any {
+            it.optString("name") == helperName && it.optString("state") == "uploaded"
+        }
+        val notes = metadata.optString("body").trim().take(2_000)
+        return Release(tag, name, bytes, digest, notes, if (hasHelper) helperName else null)
     }
 
     fun check(): Release? {
@@ -77,6 +89,7 @@ internal object DialerUpdates {
         val partial = File.createTempFile("download-", ".apk", staging)
         try {
             val request = Request.Builder().url("$DOWNLOADS/${release.tag}/${release.name}").build()
+            val hasher = release.sha256?.let { MessageDigest.getInstance("SHA-256") }
             client.newCall(request).execute().use { response ->
                 check(response.isSuccessful && response.request.url.isHttps) { "Could not download the release APK." }
                 val body = checkNotNull(response.body)
@@ -89,14 +102,20 @@ internal object DialerUpdates {
                             if (count < 0) break
                             received += count
                             check(received <= release.bytes) { "APK is larger than the release listing." }
+                            hasher?.update(buffer, 0, count)
                             output.write(buffer, 0, count)
                         }
                         check(received == release.bytes) { "APK download was incomplete." }
                     }
                 }
             }
+            if (hasher != null && release.sha256 != null) {
+                val actual = hasher.digest().joinToString("") { "%02x".format(it) }
+                check(actual == release.sha256) { "APK checksum did not match the release listing." }
+            }
             verifyApk(context, release, partial)
             val file = File(folder, release.name)
+            if (file.exists()) file.delete()
             check(partial.renameTo(file)) { "Could not save the verified update." }
             folder.listFiles()?.filter { it != file && it.extension == "apk" }?.forEach { it.delete() }
             return file
@@ -123,3 +142,4 @@ internal object DialerUpdates {
         }
     }
 }
+

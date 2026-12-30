@@ -17,8 +17,25 @@ class HelperService : Service() {
     /** One recording. [end] makes its sound stop, whichever way it comes. */
     private class Run(val id: String, val end: () -> Unit) { @Volatile var problem = ""; lateinit var worker: Thread }
 
-    private val access by lazy { SoundAccess(this) }
+    private val access by lazy { SoundAccess(this, "sound", persistent = true) }
     private var run: Run? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        access.startWatching()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_WARM) {
+            access.startWatching()
+            access.warmAsync()
+        }
+        return START_STICKY
+    }
+
+    companion object {
+        const val ACTION_WARM = "dev.k80.noir.dialer.helper.WARM"
+    }
 
     override fun onBind(intent: Intent): IBinder = object : IPhoneHelper.Stub() {
         override fun version() = 4
@@ -26,7 +43,8 @@ class HelperService : Service() {
             val status = access.awaitManager()
             return if (status != 0) status else if (access.connect() == null) 3 else 0
         }
-        override fun state() = access.awaitManager().let { if (it != 0 && BackupEar.ready(this@HelperService)) 0 else it }
+        // Keep state() fast for UI status polling; agentAccess() and begin() handle cold-start waiting.
+        override fun state() = access.state().let { if (it != 0 && BackupEar.ready(this@HelperService)) 0 else it }
         override fun record(id: String, file: ParcelFileDescriptor, wav: Boolean, rate: Int, gain: Int) = begin(id, file, wav, rate, gain)
         override fun stop(id: String) = finish(id)
         override fun canTalk() = runCatching { access.connect()?.look().orEmpty().lineSequence().any { it == "path=true" } }.getOrDefault(false)
@@ -109,6 +127,7 @@ class HelperService : Service() {
     }
 
     override fun onDestroy() {
+        access.stopWatching()
         thread { run?.let { finish(it.id) }; access.release() }
         super.onDestroy()
     }

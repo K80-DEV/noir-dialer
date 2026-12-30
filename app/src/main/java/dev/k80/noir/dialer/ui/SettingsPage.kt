@@ -126,7 +126,9 @@ private fun AddNumber(title: Int, add: (String) -> Unit) {
 
 @Composable
 private fun RecordingPart(app: PhoneApp) {
-    val state by produceState<HelperLink.State?>(null) { value = withContext(Dispatchers.IO) { app.recorder.link.state() } }
+    var checkTick by remember { mutableIntStateOf(0) }
+    val state by produceState<HelperLink.State?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.state() } }
+    val agentAudio by produceState<Int?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.agentState() } }
     state?.let {
         Text(stringResource(when (it) {
             HelperLink.State.READY -> R.string.helper_ready
@@ -135,6 +137,40 @@ private fun RecordingPart(app: PhoneApp) {
             HelperLink.State.SILENT -> R.string.helper_silent
             else -> R.string.record_no_access
         }), color = if (it == HelperLink.State.READY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+    }
+    agentAudio?.let { code ->
+        Text(
+            stringResource(
+                when (code) {
+                    0 -> R.string.helper_audio_ready
+                    1 -> R.string.agent_helper_manager_unreachable
+                    2 -> R.string.agent_helper_permission
+                    else -> R.string.agent_helper_audio_unavailable
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (code == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
+    }
+    val diagScope = rememberCoroutineScope()
+    var dryRunBusy by remember { mutableStateOf(false) }
+    var dryRunResult by remember { mutableStateOf("") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { checkTick++ }) { Text(stringResource(R.string.helper_reconnect)) }
+        OutlinedButton(
+            enabled = !dryRunBusy,
+            onClick = {
+                dryRunBusy = true
+                dryRunResult = ""
+                diagScope.launch {
+                    dryRunResult = withContext(Dispatchers.IO) { app.agent.dryRun() }
+                    dryRunBusy = false
+                }
+            },
+        ) { Text(stringResource(if (dryRunBusy) R.string.agent_dry_run_running else R.string.agent_dry_run)) }
+    }
+    if (dryRunResult.isNotEmpty()) {
+        Text(dryRunResult, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Text(stringResource(R.string.record_whom))
     Saved(app, Settings.RECORD_WHOM, RecordWhom.entries.map { it.name to it }, RecordWhom.NOBODY.name) {
@@ -241,17 +277,95 @@ private fun BlockingPart(app: PhoneApp, change: Int, scope: CoroutineScope) {
 
 @Composable
 private fun CallingPart(app: PhoneApp) {
+    val context = LocalContext.current
+    val dialer = remember { Dialer(context) }
+    var accounts by remember { mutableStateOf(dialer.accounts()) }
+    var showForwarding by rememberSaveable { mutableStateOf(false) }
+
     Text(stringResource(R.string.announce))
     Saved(app, Settings.ANNOUNCE, listOf(Announcer.OFF to R.string.announce_off, Announcer.HEADPHONES to R.string.announce_headphones, Announcer.ALWAYS to R.string.announce_always), Announcer.OFF) { stringResource(it) }
     Text(stringResource(R.string.redial))
     Saved(app, Settings.REDIAL, listOf(0, 3, 10, 30).map { "$it" to it }, "0") { if (it == 0) stringResource(R.string.announce_off) else stringResource(R.string.redial_times, it) }
     Saved(app, Settings.REDIAL_SECONDS, listOf(10, 30, 60, 300).map { "$it" to it }, "30") { stringResource(R.string.after_seconds, it) }
+
+    if (accounts.size > 1) {
+        Title(R.string.sim_settings_title)
+        Text(stringResource(R.string.default_sim_label))
+        var defaultKey by remember { mutableStateOf(app.settings.text(Settings.DEFAULT_SIM)) }
+        val options = listOf("" to stringResource(R.string.default_sim_none)) + accounts.map { it.key to it.name.ifEmpty { it.handle.id } }
+        Choice(options, options.firstOrNull { it.first == defaultKey } ?: options.first(), { it.second }) { chosen ->
+            defaultKey = chosen.first
+            app.settings.set(Settings.DEFAULT_SIM, chosen.first)
+        }
+        Text(stringResource(R.string.default_sim_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        Text(stringResource(R.string.sim_order_label), Modifier.padding(top = 8.dp))
+        accounts.forEachIndexed { index, sim ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${index + 1}. ${sim.name.ifEmpty { sim.handle.id }}", Modifier.weight(1f))
+                TextButton(
+                    enabled = index > 0,
+                    onClick = {
+                        val moved = accounts.toMutableList()
+                        val item = moved.removeAt(index)
+                        moved.add(index - 1, item)
+                        app.settings.setOrderedList(Settings.SIM_ORDER, moved.map { it.key })
+                        accounts = moved
+                    },
+                ) { Text("↑") }
+                TextButton(
+                    enabled = index < accounts.lastIndex,
+                    onClick = {
+                        val moved = accounts.toMutableList()
+                        val item = moved.removeAt(index)
+                        moved.add(index + 1, item)
+                        app.settings.setOrderedList(Settings.SIM_ORDER, moved.map { it.key })
+                        accounts = moved
+                    },
+                ) { Text("↓") }
+            }
+        }
+    }
+
     Switched(app, R.string.ask_sim, Settings.ASK_SIM)
+    var quietOn by remember { mutableStateOf(app.settings.on(Settings.AGENT_QUIET_ON)) }
+    var quietFrom by remember { mutableStateOf(app.settings.text(Settings.AGENT_QUIET_FROM, "1320").toIntOrNull() ?: 1320) }
+    var quietUntil by remember { mutableStateOf(app.settings.text(Settings.AGENT_QUIET_UNTIL, "420").toIntOrNull() ?: 420) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.agent_quiet_on), Modifier.weight(1f))
+        Switch(quietOn, {
+            quietOn = it
+            app.settings.set(Settings.AGENT_QUIET_ON, it)
+        })
+    }
+    if (quietOn) {
+        fun pickQuiet(now: Int, done: (Int) -> Unit) = TimePickerDialog(
+            context,
+            { _, hour, minute -> done(hour * 60 + minute) },
+            now / 60,
+            now % 60,
+            DateFormat.is24HourFormat(context),
+        ).show()
+        Row {
+            TextButton({
+                pickQuiet(quietFrom) {
+                    quietFrom = it
+                    app.settings.set(Settings.AGENT_QUIET_FROM, it.toString())
+                }
+            }) { Text(stringResource(R.string.from_time, clock(quietFrom))) }
+            TextButton({
+                pickQuiet(quietUntil) {
+                    quietUntil = it
+                    app.settings.set(Settings.AGENT_QUIET_UNTIL, it.toString())
+                }
+            }) { Text(stringResource(R.string.until_time, clock(quietUntil))) }
+        }
+    }
+    Text(stringResource(R.string.agent_quiet_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(stringResource(R.string.ring_picture))
     PicturePart(app, null)
     var carrier by remember { mutableStateOf(app.settings.on(Settings.CARRIER_VOICEMAIL)) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val sms = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.carrier_voicemail), Modifier.weight(1f))
@@ -264,6 +378,11 @@ private fun CallingPart(app: PhoneApp) {
     }
     val state by produceState("", carrier) { while (carrier) { value = app.settings.text(CarrierVoicemail.STATE); kotlinx.coroutines.delay(1_500) }; value = "" }
     Text(stringResource(R.string.carrier_voicemail_text) + if (state.isEmpty()) "" else "\n" + state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    OutlinedButton(onClick = { showForwarding = true }, modifier = Modifier.padding(top = 4.dp)) {
+        Text(stringResource(R.string.forwarding_button))
+    }
+    if (showForwarding) ForwardingDialog(onDismiss = { showForwarding = false })
 }
 
 /** Chooses what is seen while it rings, for one number or for everybody. */

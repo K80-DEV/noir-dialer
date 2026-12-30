@@ -96,6 +96,16 @@ private fun UpdateOptions() {
         }
     }) { Text(stringResource(R.string.dialer_update_check)) }
     release?.let { found ->
+        if (found.notes.isNotBlank()) {
+            Text(found.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (found.helperAsset != null) {
+            Text(
+                stringResource(R.string.dialer_update_helper_also, found.helperAsset),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
         TextButton(enabled = !busy, onClick = {
             if (!context.packageManager.canRequestPackageInstalls()) {
                 status = allowInstallText
