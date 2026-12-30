@@ -43,9 +43,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsPage(app: PhoneApp, change: Int, look: Look, first: String? = null, onLook: (Look) -> Unit) {
+fun SettingsPage(app: PhoneApp, change: Int, look: Look, first: String? = null, updatesRequest: Int = 0, onLook: (Look) -> Unit) {
     val scope = rememberCoroutineScope()
     var part by rememberSaveable { mutableStateOf(Part.entries.firstOrNull { it.name == first }) }
+    LaunchedEffect(updatesRequest) { if (updatesRequest > 0) part = Part.ABOUT }
     BackHandler(part != null) { part = null }
     key(part) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(10.dp)) {

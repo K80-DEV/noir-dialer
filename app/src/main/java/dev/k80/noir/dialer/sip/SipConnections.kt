@@ -76,8 +76,16 @@ class SipConnections : ConnectionService() {
 
     override fun onUnbind(intent: Intent?): Boolean { SipEngine.stopIfIdle(); return super.onUnbind(intent) }
 
-    private inner class Line(private val call: Call, private val file: File) : Connection() {
+    private inner class Line(private val call: Call, val file: File) : Connection() {
         private var ended = false
+
+        private fun publishMicSettings() {
+            val core = SipEngine.start(this@SipConnections)
+            putExtras(Bundle().apply {
+                putBoolean(ECHO_LIMITER, call.isEchoLimiterEnabled)
+                putBoolean(NOISE_SUPPRESSION, core.isNoiseSuppressionEnabled)
+            })
+        }
 
         init {
             audioModeIsVoip = true
@@ -90,6 +98,7 @@ class SipConnections : ConnectionService() {
                 Call.State.OutgoingRinging -> setDialing()
                 Call.State.Connected, Call.State.StreamsRunning -> {
                     if (state == Call.State.StreamsRunning && !SipEngine.safe(call)) { call.terminate(); return }
+                    if (state == Call.State.StreamsRunning) publishMicSettings()
                     setActive()
                 }
                 Call.State.Paused -> setOnHold()
@@ -128,11 +137,26 @@ class SipConnections : ConnectionService() {
         @Deprecated("Needed below Android 14")
         override fun onCallAudioStateChanged(state: android.telecom.CallAudioState?) { call.microphoneMuted = state?.isMuted == true }
 
+        override fun onMuteStateChanged(isMuted: Boolean) { call.microphoneMuted = isMuted }
+
         override fun onCallEvent(event: String?, extras: Bundle?) {
             when (event) {
+                ECHO_LIMITER -> if (state == STATE_ACTIVE && extras != null) {
+                    call.isEchoLimiterEnabled = extras.getBoolean("on")
+                    publishMicSettings()
+                }
+                NOISE_SUPPRESSION -> if (state == STATE_ACTIVE && extras != null) {
+                    SipEngine.suppressNoise(extras.getBoolean("on"))
+                    publishMicSettings()
+                }
                 RECORD -> if (extras?.getBoolean("on") == true) call.startRecording() else call.stopRecording()
                 TRANSFER -> runCatching { Factory.instance().createAddress(SipAccount.address(extras?.getString("to").orEmpty(), call.remoteAddress.domain.orEmpty())) }.getOrNull()?.let(call::transferTo)
-                JOIN -> SipEngine.others(call)?.let(call::transferToAnother)
+                JOIN -> {
+                    val target = extras?.getString(FILE) ?: return
+                    open.entries.singleOrNull { (other, line) ->
+                        other != call && line.file.name == target && line.state == STATE_HOLDING
+                    }?.key?.let(call::transferToAnother)
+                }
             }
         }
 
@@ -140,6 +164,8 @@ class SipConnections : ConnectionService() {
 
     companion object {
         const val FILE = "noir.file"
+        const val ECHO_LIMITER = "noir.echoLimiter"
+        const val NOISE_SUPPRESSION = "noir.noiseSuppression"
         const val RECORD = "noir.record"
         const val TRANSFER = "noir.transfer"
         const val JOIN = "noir.join"

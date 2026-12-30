@@ -63,3 +63,23 @@ NOIR, NOIR Dialer and NOIR Dialer Helper only talk to each other if **all three 
 | [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5, RikkaW (helper only) | MIT |
 
 NOIR Dialer is not made or approved by any of them, nor by the makers of Shizuku or Shevery.
+
+### In-call audio and conferencing
+
+The in-call output button reflects the route reported by Android. On Android 14 and later, each Bluetooth endpoint is selectable by name when Android exposes it. Two-output speaker/earpiece setups still use a single-tap toggle.
+
+Merge, swap, and conference participant controls follow the capabilities reported by Android Telecom. Participant controls can separate or disconnect an individual leg when the connection supports it. SIP transfer remains separate from conferencing. NOIR's SIP connection does not advertise conference merging.
+
+During a NOIR SIP call, Mic processing offers a live echo limiter and a noise suppression preference for the next audio stream. The preference is kept for subsequent SIP calls. For SIM calls, use the handset's system microphone mode when available. Android's default dialer APIs do not expose a universal carrier-call noise isolation toggle.
+
+### Verify the alpha
+
+With JDK 17 or newer and Android SDK 36 installed, run `./scripts/check-alpha.sh` to assemble the dialer and helper debug APKs and run the unit tests. The first run needs access to the Gradle repositories and the Robolectric Android runtime. Set `NOIR_GRADLE` to a local Gradle executable to use it in place of the wrapper.
+
+For a handset check, place a non-emergency call and switch between earpiece, speaker, and Bluetooth. Verify the selected icon follows the route, including when the headset disconnects. With two consenting test callers on a line that supports conferencing, try Hold, Add call, Swap, Merge, and the available participant actions. For SIP, use the remote end to listen for the effect of the live echo limiter; check background noise suppression on a fresh SIP call.
+
+### Updating the dialer
+
+In **Settings → About → Dialer updates**, use **Check for updates** or turn on **Check automatically** for periodic GitHub checks. Android schedules these checks roughly daily when a network is available. Allow notifications to get a reminder. Checks use the public latest stable release from K80-DEV/noir-dialer, with no token. The release should have a numeric tag such as `v0.5.5` and a matching `NOIR-Dialer-v0.5.5.apk` asset.
+
+Tap **Download and install** to fetch the APK. NOIR checks the package ID, version, and current signing certificate before handing it to Android's installer. The installation stays under your control. Android may ask you to allow installation from NOIR Dialer first. Then return and tap the button again. Locally debug-signed copies can receive notifications, but need an APK signed with the exact same key to update in place. The helper is installed and updated separately.

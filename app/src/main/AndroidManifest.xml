@@ -2,6 +2,7 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -63,6 +64,7 @@
         <service android:name=".voicemail.VoicemailService" android:exported="true" android:permission="android.permission.BIND_VISUAL_VOICEMAIL_SERVICE">
             <intent-filter><action android:name="android.telephony.VisualVoicemailService" /></intent-filter>
         </service>
+        <service android:name=".update.UpdateCheckJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".voicemail.VoicemailJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".agent.CallsService" android:exported="true" />
         <service android:name=".sip.SipConnections" android:exported="true" android:process=":sip" android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">

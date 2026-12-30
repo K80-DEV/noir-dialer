@@ -1,6 +1,17 @@
 package dev.k80.noir.dialer.ui
 
 import android.content.Intent
+import android.content.ClipData
+import android.provider.Settings
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.core.content.FileProvider
+import dev.k80.noir.dialer.update.DialerUpdates
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +41,7 @@ internal fun AboutPart() {
     Text("NOIR Dialer " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.experimental) + ". " + stringResource(R.string.experimental_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(stringResource(R.string.about_license), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    UpdateOptions()
     Title(R.string.about_parts)
     for ((name, license, link) in CREDITS) TextButton({ open(link) }) { Text("$name · $license") }
     Title(R.string.about_licenses)
@@ -38,4 +50,81 @@ internal fun AboutPart() {
         TextButton({ shown = if (shown == name) "" else name }) { Text(name.removeSuffix(".txt")) }
         if (shown == name) SelectionContainer { Text(remember { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }, style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+@Composable
+private fun UpdateOptions() {
+    val context = LocalContext.current
+    val failedText = stringResource(R.string.dialer_update_failed)
+    val checkingText = stringResource(R.string.dialer_update_checking)
+    val currentText = stringResource(R.string.dialer_update_current)
+    val availableFormat = stringResource(R.string.dialer_update_available)
+    val allowInstallText = stringResource(R.string.dialer_update_allow_install)
+    val downloadingText = stringResource(R.string.dialer_update_downloading)
+    val installerText = stringResource(R.string.dialer_update_installer)
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(DialerUpdates.enabled(context)) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var release by remember { mutableStateOf<DialerUpdates.Release?>(null) }
+    Title(R.string.dialer_updates)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.dialer_update_automatic), androidx.compose.ui.Modifier.weight(1f))
+        Switch(enabled, { desired ->
+            runCatching { DialerUpdates.setEnabled(context, desired) }.onSuccess { enabled = desired }
+                .onFailure { status = it.message ?: failedText }
+        })
+    }
+    Text(stringResource(R.string.dialer_update_explainer), style = MaterialTheme.typography.bodySmall)
+    TextButton(enabled = !busy, onClick = {
+        busy = true
+        release = null
+        status = checkingText
+        scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) { DialerUpdates.check() }
+                release = found
+                status = if (found == null) currentText
+                    else availableFormat.format(found.tag)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                status = error.message ?: failedText
+            } finally {
+                busy = false
+            }
+        }
+    }) { Text(stringResource(R.string.dialer_update_check)) }
+    release?.let { found ->
+        TextButton(enabled = !busy, onClick = {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                status = allowInstallText
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package", context.packageName, null)))
+                }.onFailure { status = failedText }
+                return@TextButton
+            }
+            busy = true
+            status = downloadingText
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { DialerUpdates.download(context, found) }
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    install.clipData = ClipData.newRawUri(file.name, uri)
+                    context.startActivity(install)
+                    status = installerText
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    status = error.message ?: failedText
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text(stringResource(R.string.dialer_update_install)) }
+    }
+    if (status.isNotEmpty()) Text(status)
 }

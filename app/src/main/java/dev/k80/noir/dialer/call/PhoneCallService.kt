@@ -5,6 +5,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.telecom.Call
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
+import android.os.OutcomeReceiver
 import android.telecom.CallAudioState
 import android.telecom.Connection
 import android.telecom.InCallService
@@ -32,6 +35,9 @@ class PhoneCallService : InCallService() {
     private val entries = LinkedHashMap<Call, Entry>()
     private val app by lazy { PhoneApp.of(this) }
 
+    private var endpoints = emptyList<CallEndpoint>()
+    private var routeRequest = 0
+
     override fun onCreate() {
         super.onCreate()
         Calls.service = this
@@ -47,6 +53,7 @@ class PhoneCallService : InCallService() {
             override fun onDetailsChanged(call: Call, details: Call.Details) = show()
             override fun onConferenceableCallsChanged(call: Call, others: List<Call>) = show()
             override fun onPostDialWait(call: Call, digits: String) { Calls.rest.value = entries[call]?.let { it.id to digits } }
+            override fun onParentChanged(call: Call, parent: Call?) = show()
             override fun onChildrenChanged(call: Call, children: List<Call>) = show()
         }
         val emergency = call.details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) ||
@@ -83,8 +90,44 @@ class PhoneCallService : InCallService() {
 
     @Deprecated("Needed below Android 14")
     override fun onCallAudioStateChanged(state: CallAudioState?) {
-        Calls.audio.value = state
+        if (Build.VERSION.SDK_INT < 34) {
+            Calls.audio.value = CallRoutes.legacy(state)
+            ear()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        Calls.audio.value = Calls.audio.value.copy(current = callEndpoint.toOutput(), changeFailed = false)
         ear()
+    }
+
+    @androidx.annotation.RequiresApi(34)
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        endpoints = availableEndpoints
+        Calls.audio.value = Calls.audio.value.copy(available = endpoints.map { it.toOutput() })
+    }
+
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        Calls.audio.value = Calls.audio.value.copy(muted = isMuted)
+    }
+
+    @Suppress("DEPRECATION")
+    fun selectOutput(output: CallOutput) {
+        if (Build.VERSION.SDK_INT < 34) {
+            output.id.toIntOrNull()?.let(::setAudioRoute)
+            return
+        }
+        val endpoint = endpoints.firstOrNull { it.identifier.toString() == output.id } ?: return
+        val request = ++routeRequest
+        Calls.audio.value = Calls.audio.value.copy(changeFailed = false)
+        requestCallEndpointChange(endpoint, mainExecutor, object : OutcomeReceiver<Void?, CallEndpointException> {
+            override fun onResult(result: Void?) = Unit
+            override fun onError(error: CallEndpointException) {
+                if (Calls.service === this@PhoneCallService && request == routeRequest)
+                    Calls.audio.value = Calls.audio.value.copy(changeFailed = true)
+            }
+        })
     }
 
     /** The volume or power key while it rings. */
@@ -109,7 +152,7 @@ class PhoneCallService : InCallService() {
         Calls.all.value = emptyList()
         app.announcer.stop()
         ear()
-        if (Calls.service === this) Calls.service = null
+        if (Calls.service === this) { Calls.service = null; Calls.audio.value = CallRoutes() }
         super.onDestroy()
     }
 
@@ -149,7 +192,7 @@ class PhoneCallService : InCallService() {
     @Suppress("DEPRECATION")
     @SuppressLint("WakelockTimeout")
     private fun ear() {
-        val wanted = Calls.audio.value?.route == CallAudioState.ROUTE_EARPIECE && Calls.all.value.any { !it.ringing && !it.over && !it.held }
+        val wanted = Calls.audio.value.current?.type == OutputType.EARPIECE && Calls.all.value.any { !it.ringing && !it.over && !it.held }
         val lock = near ?: return
         if (wanted && !lock.isHeld) lock.acquire() else if (!wanted && lock.isHeld) lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
@@ -174,7 +217,15 @@ class PhoneCallService : InCallService() {
                 Connection.VERIFICATION_STATUS_PASSED -> true
                 Connection.VERIFICATION_STATUS_FAILED -> false
                 else -> null
-            }, entry.spam, entry.silent, sip(details),
+            }, entry.spam, entry.silent, sip(details), details.extras?.takeIf { it.containsKey(SipConnections.ECHO_LIMITER) }?.let {
+                MicProcessing(it.getBoolean(SipConnections.ECHO_LIMITER), it.getBoolean(SipConnections.NOISE_SUPPRESSION))
+            }, call.children.map { child ->
+                val childDetails = child.details
+                val visible = Calls.number(childDetails)
+                Participant(child, entries[child]?.name ?: visible,
+                    childDetails.can(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE),
+                    childDetails.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE))
+            },
         )
     }
 

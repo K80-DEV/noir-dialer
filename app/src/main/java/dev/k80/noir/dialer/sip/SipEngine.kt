@@ -61,6 +61,10 @@ object SipEngine {
             setInt("audio", "android_disable_audio_focus_requests", 1)
             setInt("sip", "guess_hostname", 1)
         }
+        val audioPreferences = context.getSharedPreferences("sip_microphone", Context.MODE_PRIVATE)
+        if (audioPreferences.contains("noise_suppression")) {
+            made.isNoiseSuppressionEnabled = audioPreferences.getBoolean("noise_suppression", false)
+        }
         made.isNativeRingingEnabled = false
         made.ring = null
         made.isVibrationOnIncomingCallEnabled = false
@@ -85,6 +89,13 @@ object SipEngine {
         val store = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
         val lines = Base64.getMimeEncoder(64, "\n".toByteArray())
         return store.aliases().toList().mapNotNull(store::getCertificate).joinToString("\n") { "-----BEGIN CERTIFICATE-----\n" + lines.encodeToString(it.encoded) + "\n-----END CERTIFICATE-----" } + "\n"
+    }
+
+    fun suppressNoise(enabled: Boolean) {
+        val active = core ?: return
+        active.isNoiseSuppressionEnabled = enabled
+        context.getSharedPreferences("sip_microphone", Context.MODE_PRIVATE)
+            .edit().putBoolean("noise_suppression", enabled).apply()
     }
 
     /** Reads the lines again after they were changed. */
@@ -129,7 +140,6 @@ object SipEngine {
     private fun id(line: Account?) = lines.entries.firstOrNull { it.value == line }?.key
 
     fun call(id: String) = calls[id]
-    fun others(than: Call) = calls.values.firstOrNull { it != than }
 
     fun prepare(params: CallParams, file: File) {
         params.isVideoEnabled = false

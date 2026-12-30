@@ -20,3 +20,7 @@ Access to notifications is optional. NOIR Dialer uses it to notice calls of apps
 Emergency calls are never recorded, never blocked and never given to the agent.
 
 Questions: Kat@K80.DEV
+
+## Release updates
+
+A manual update check, or an enabled automatic check, requests public release metadata from GitHub. It sends no GitHub token, contacts, voicemail, or call history. Downloading an update contacts GitHub and its release asset service only when you ask to install. The dialer stores the downloaded file in its private cache and hands a read grant to the Android installer after validation.

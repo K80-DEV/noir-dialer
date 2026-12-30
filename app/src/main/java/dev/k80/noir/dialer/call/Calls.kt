@@ -5,8 +5,6 @@ import dev.k80.noir.dialer.record.OwnTape
 import dev.k80.noir.dialer.record.Taped
 import dev.k80.noir.dialer.sip.SipConnections
 import android.telecom.Call
-import android.telecom.CallAudioState
-import android.telecom.InCallService
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +17,8 @@ data class LiveCall(
     val genuine: Boolean? = null, val spam: Boolean = false, val silent: Boolean = false,
     /** The file that the line of internet telephony can record into, or null for any other line. */
     val sip: String? = null,
+    val micProcessing: MicProcessing? = null,
+    val participants: List<Participant> = emptyList(),
 ) {
     val ringing get() = state == Call.STATE_RINGING
     val over get() = state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING
@@ -26,10 +26,14 @@ data class LiveCall(
     val taped get() = Taped(id, number, name, incoming, emergency, sip?.let { OwnTape(it) { on -> call.sendCallEvent(SipConnections.RECORD, Bundle().apply { putBoolean("on", on) }) } })
 }
 
+data class MicProcessing(val echoLimiter: Boolean, val noiseSuppression: Boolean)
+
+data class Participant(val call: Call, val name: String, val canSeparate: Boolean, val canDisconnect: Boolean)
+
 /** The calls that Android has handed to this app. */
 object Calls {
     val all = MutableStateFlow<List<LiveCall>>(emptyList())
-    val audio = MutableStateFlow<CallAudioState?>(null)
+    val audio = MutableStateFlow(CallRoutes())
 
     /** Digits that wait for the user's word before they are sent, by call. */
     val rest = MutableStateFlow<Pair<Int, String>?>(null)
@@ -37,7 +41,7 @@ object Calls {
     /** Calls that other apps have told Android about. */
     val foreign = java.util.concurrent.atomic.AtomicInteger()
 
-    @Volatile var service: InCallService? = null
+    @Volatile var service: PhoneCallService? = null
 
     private val ids = java.util.concurrent.atomic.AtomicInteger()
 
@@ -60,7 +64,9 @@ object Calls {
     fun decline(call: LiveCall, text: String) = call.call.reject(true, text)
     fun hold(call: LiveCall) = if (call.held) call.call.unhold() else call.call.hold()
     fun merge(call: LiveCall) {
-        call.call.conferenceableCalls.firstOrNull()?.let(call.call::conference) ?: call.call.mergeConference()
+        val candidates = call.call.conferenceableCalls
+        if (candidates.size == 1) call.call.conference(candidates.single())
+        else if (candidates.isEmpty() && call.call.details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE)) call.call.mergeConference()
     }
 
     fun tone(call: LiveCall, sign: Char) {
@@ -71,13 +77,20 @@ object Calls {
     fun transfer(call: LiveCall, to: String) = call.call.sendCallEvent(SipConnections.TRANSFER, Bundle().apply { putString("to", to) })
 
     /** Connects the two people one is speaking with, and leaves. */
-    fun join(call: LiveCall) = call.call.sendCallEvent(SipConnections.JOIN, null)
+    fun join(call: LiveCall, other: LiveCall) {
+        val target = other.sip?.takeIf { it.isNotEmpty() } ?: return
+        call.call.sendCallEvent(SipConnections.JOIN, Bundle().apply { putString(SipConnections.FILE, target) })
+    }
+
+    fun micProcessing(call: LiveCall, setting: String, on: Boolean) {
+        if (call.sip != null && call.state == Call.STATE_ACTIVE)
+            call.call.sendCallEvent(setting, Bundle().apply { putBoolean("on", on) })
+    }
 
     fun toneOff(call: LiveCall) = call.call.stopDtmfTone()
     fun mute(on: Boolean) = service?.setMuted(on)
 
-    @Suppress("DEPRECATION")
-    fun route(to: Int) = service?.setAudioRoute(to)
+    fun route(to: CallOutput) = service?.selectOutput(to)
 
     fun number(details: Call.Details): String =
         if (details.handlePresentation != TelecomManager.PRESENTATION_ALLOWED) "" else details.handle?.schemeSpecificPart.orEmpty()

@@ -30,14 +30,17 @@ import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.agent.CallAgent
 import dev.k80.noir.dialer.call.Calls
+import dev.k80.noir.dialer.call.CallRoutes
+import dev.k80.noir.dialer.call.OutputType
 import dev.k80.noir.dialer.call.Dialer
 import dev.k80.noir.dialer.call.LiveCall
 import dev.k80.noir.dialer.data.Pictures
 import dev.k80.noir.dialer.record.CallRecorder
+import dev.k80.noir.dialer.sip.SipConnections
 import kotlinx.coroutines.delay
 
 @Composable
-fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRecorder.State, agent: CallAgent, agentOn: Boolean, pictures: Pictures? = null, onAdd: () -> Unit = {}, onRecord: (LiveCall) -> Unit) {
+fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRecorder.State, agent: CallAgent, agentOn: Boolean, pictures: Pictures? = null, onAdd: () -> Unit = {}, outputs: CallRoutes = CallRoutes.legacy(audio), onRecord: (LiveCall) -> Unit) {
     val talk by agent.state.collectAsState()
     val call = Calls.front(calls)
     val rest by Calls.rest.collectAsState()
@@ -76,7 +79,7 @@ fun CallScreen(calls: List<LiveCall>, audio: CallAudioState?, recording: CallRec
                 Spacer(Modifier.height(24.dp))
                 rest?.takeIf { it.first == call.id }?.let { (_, digits) -> Button({ call.call.postDialContinue(true); Calls.rest.value = null }) { Text(stringResource(R.string.send_digits, digits)) } }
                 if (call.state == Call.STATE_SELECT_PHONE_ACCOUNT) Sims(call)
-                else if (!call.ringing) if (keys) ToneKeys(call) else Actions(call, audio, recording, onAdd, if (agentActive) null else onRecord)
+                else if (!call.ringing) if (keys) ToneKeys(call) else Actions(call, outputs, recording, onAdd, if (agentActive) null else onRecord)
             }
             if (call.ringing) Ringing(call) else Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 12.dp), Arrangement.SpaceEvenly, Alignment.Top) {
                 Action(R.string.keypad, R.drawable.ic_keys, keys) { keys = !keys }
@@ -157,28 +160,55 @@ private fun Round(label: String, color: Color, onClick: () -> Unit) = Column(hor
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(call: LiveCall, audio: CallAudioState?, recording: CallRecorder.State, onAdd: () -> Unit, onRecord: ((LiveCall) -> Unit)?) {
-    val muted = audio?.isMuted == true
-    var choose by remember { mutableStateOf(false) }
+private fun Actions(call: LiveCall, audio: CallRoutes, recording: CallRecorder.State, onAdd: () -> Unit, onRecord: ((LiveCall) -> Unit)?) {
+    var mergeMenu by remember(call.id) { mutableStateOf(false) }
+    var manage by remember(call.id) { mutableStateOf(false) }
     FlowRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(16.dp), maxItemsInEachRow = 3) {
-        Action(R.string.mute, R.drawable.ic_mute, muted) { Calls.mute(!muted) }
-        val routes = routes(audio)
-        Box {
-            val many = routes.size > 2
-            Action(if (many) R.string.sound else R.string.speaker, R.drawable.ic_speaker, audio?.route == CallAudioState.ROUTE_SPEAKER) {
-                if (many) choose = true
-                else Calls.route(if (audio?.route == CallAudioState.ROUTE_SPEAKER) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_SPEAKER)
-            }
-            DropdownMenu(choose, { choose = false }) {
-                for ((route, name) in routes) DropdownMenuItem({ Text(stringResource(name) + if (audio?.route == route) " ✓" else "") }, { Calls.route(route); choose = false })
-            }
-        }
+        Action(R.string.mute, R.drawable.ic_mute, audio.muted) { Calls.mute(!audio.muted) }
+        AudioOutput(audio)
+        if (call.state == Call.STATE_ACTIVE && !call.emergency) MicrophoneOptions(call)
         if (onRecord != null && !call.emergency && call.state == Call.STATE_ACTIVE) Action(R.string.record, R.drawable.ic_record, recording.recording) { onRecord(call) }
         if (call.canHold || call.held) Action(if (call.held) R.string.resume else R.string.hold, R.drawable.ic_hold, call.held) { Calls.hold(call) }
         if (call.sip != null && call.state == Call.STATE_ACTIVE) Transfer(call)
-        if (call.canMerge) Action(R.string.merge, R.drawable.ic_merge, false) { Calls.merge(call) }
+        if (call.canMerge) Box {
+            Action(R.string.merge, R.drawable.ic_merge, false) {
+                if (call.call.conferenceableCalls.size > 1) mergeMenu = true else Calls.merge(call)
+            }
+            DropdownMenu(mergeMenu, { mergeMenu = false }) {
+                for (other in call.call.conferenceableCalls) DropdownMenuItem(
+                    { Text(Calls.number(other.details).ifEmpty { stringResource(R.string.hidden_number) }) },
+                    {
+                        mergeMenu = false
+                        if (other in call.call.conferenceableCalls) call.call.conference(other)
+                    })
+            }
+        }
+        val held = Calls.all.collectAsState().value.singleOrNull { it.id != call.id && it.held && it.canHold }
+        if (call.canSwap || (call.state == Call.STATE_ACTIVE && held != null)) {
+            Action(R.string.swap_calls, R.drawable.ic_hold, false) {
+                if (call.canSwap) call.call.swapConference() else held?.let(Calls::hold)
+            }
+        }
+        if (call.participants.isNotEmpty()) {
+            Action(R.string.manage_conference, R.drawable.ic_merge, false) { manage = true }
+        }
         if (!call.emergency && call.state == Call.STATE_ACTIVE) Action(R.string.add_call, R.drawable.ic_add_call, false, onAdd)
     }
+    if (audio.changeFailed) Text(stringResource(R.string.route_failed), color = MaterialTheme.colorScheme.error)
+    if (manage && call.participants.isNotEmpty()) AlertDialog(
+        onDismissRequest = { manage = false },
+        title = { Text(stringResource(R.string.manage_conference)) },
+        confirmButton = { TextButton({ manage = false }) { Text(stringResource(R.string.cancel)) } },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                for (participant in call.participants) {
+                    Text(participant.name.ifEmpty { stringResource(R.string.hidden_number) })
+                    if (participant.canSeparate) TextButton({ participant.call.splitFromConference() }) { Text(stringResource(R.string.split_call)) }
+                    if (participant.canDisconnect) TextButton({ participant.call.disconnect() }) { Text(stringResource(R.string.hang_up)) }
+                }
+            }
+        },
+    )
 }
 
 /** To a number, or to the other person on the line. */
@@ -192,7 +222,7 @@ private fun Transfer(call: LiveCall) {
         dismissButton = { TextButton({ open = false }) { Text(stringResource(R.string.cancel)) } }, text = {
             Column {
                 OutlinedTextField(to, { to = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.transfer_to)) })
-                others.firstOrNull { it.id != call.id && it.sip != null && it.held }?.let { other -> OutlinedButton({ open = false; Calls.join(call) }, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.transfer_join, other.name.ifEmpty { stringResource(R.string.hidden_number) })) } }
+                others.firstOrNull { it.id != call.id && !it.sip.isNullOrEmpty() && it.held }?.let { other -> OutlinedButton({ open = false; Calls.join(call, other) }, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.transfer_join, other.name.ifEmpty { stringResource(R.string.hidden_number) })) } }
             }
         })
 }
@@ -206,11 +236,80 @@ private fun Action(label: Int, icon: Int, on: Boolean, onClick: () -> Unit) = Co
     Text(stringResource(label), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 1)
 }
 
-@Suppress("DEPRECATION")
-private fun routes(audio: CallAudioState?): List<Pair<Int, Int>> = listOf(
-    CallAudioState.ROUTE_EARPIECE to R.string.earpiece, CallAudioState.ROUTE_WIRED_HEADSET to R.string.headset,
-    CallAudioState.ROUTE_BLUETOOTH to R.string.bluetooth, CallAudioState.ROUTE_SPEAKER to R.string.speaker,
-).filter { (route, _) -> (audio?.supportedRouteMask ?: 0) and route != 0 }
+@Composable
+private fun MicrophoneOptions(call: LiveCall) {
+    var open by remember(call.id) { mutableStateOf(false) }
+    Action(R.string.mic_processing, R.drawable.ic_mic_processing, false) { open = true }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.mic_processing)) },
+        confirmButton = { TextButton({ open = false }) { Text(stringResource(R.string.cancel)) } },
+        text = {
+            Column {
+                val settings = call.micProcessing
+                if (call.sip == null) Text(stringResource(R.string.carrier_mic_processing))
+                else if (settings == null) Text(stringResource(R.string.sip_mic_waiting))
+                else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.echo_limiter), Modifier.weight(1f))
+                        Switch(settings.echoLimiter, { Calls.micProcessing(call, SipConnections.ECHO_LIMITER, it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.sip_noise_suppression), Modifier.weight(1f))
+                        Switch(settings.noiseSuppression, { Calls.micProcessing(call, SipConnections.NOISE_SUPPRESSION, it) })
+                    }
+                    Text(stringResource(R.string.sip_noise_next_stream), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun AudioOutput(audio: CallRoutes) {
+    var open by remember { mutableStateOf(false) }
+    val current = audio.current
+    val options = audio.options()
+    Box {
+        Action(current?.type?.label ?: R.string.sound, current?.type?.icon ?: R.drawable.ic_speaker, false) {
+            val simpleToggle = current != null && options.size == 2 &&
+                options.any { it.type == OutputType.SPEAKER } &&
+                options.any { it.type == OutputType.EARPIECE || it.type == OutputType.WIRED }
+            if (simpleToggle) options.firstOrNull { it.id != current?.id }?.let(Calls::route)
+            else if (options.isNotEmpty()) open = true
+        }
+        DropdownMenu(open, { open = false }) {
+            for (option in options) {
+                DropdownMenuItem(
+                    text = { Text((option.device ?: stringResource(option.type.label)) +
+                        if (option.id == current?.id) " ✓" else "") },
+                    leadingIcon = { Icon(painterResource(option.type.icon), null) },
+                    onClick = {
+                        open = false
+                        if (option.id != current?.id) Calls.route(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private val OutputType.label: Int get() = when (this) {
+    OutputType.EARPIECE -> R.string.earpiece
+    OutputType.SPEAKER -> R.string.speaker
+    OutputType.WIRED -> R.string.headset
+    OutputType.BLUETOOTH -> R.string.bluetooth
+    OutputType.STREAMING -> R.string.streamed_audio
+    OutputType.OTHER -> R.string.sound
+}
+
+private val OutputType.icon: Int get() = when (this) {
+    OutputType.EARPIECE -> R.drawable.ic_call
+    OutputType.WIRED -> R.drawable.ic_headset
+    OutputType.BLUETOOTH -> R.drawable.ic_bluetooth
+    OutputType.STREAMING -> R.drawable.ic_audio_stream
+    else -> R.drawable.ic_speaker
+}
 
 @Composable
 private fun ToneKeys(call: LiveCall) {
@@ -219,7 +318,7 @@ private fun ToneKeys(call: LiveCall) {
     for (row in listOf("123", "456", "789", "*0#")) Row {
         for (sign in row) Box(Modifier.size(84.dp, 60.dp).semantics { role = Role.Button; onClick { Calls.tone(call, sign); Calls.toneOff(call); typed += sign; true } }
             // The tone sounds as long as the finger stays, as some answering machines want it.
-            .pointerInput(call.id) { awaitEachGesture { awaitFirstDown(); typed += sign; Calls.tone(call, sign); waitForUpOrCancellation(); Calls.toneOff(call) } }, Alignment.Center) {
+            .pointerInput(call.id) { awaitEachGesture { awaitFirstDown(); typed += sign; Calls.tone(call, sign); try { waitForUpOrCancellation() } finally { Calls.toneOff(call) } } }, Alignment.Center) {
             Text("$sign", style = MaterialTheme.typography.headlineMedium)
         }
     }

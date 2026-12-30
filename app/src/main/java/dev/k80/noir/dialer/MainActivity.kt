@@ -22,6 +22,8 @@ class MainActivity : ComponentActivity() {
     /** A number from a link or another app. It is only filled in, never called by itself. */
     private val typed = mutableStateOf("")
     private val refresh = mutableIntStateOf(0)
+    private val openUpdates = mutableIntStateOf(0)
+    private val openKeypad = mutableIntStateOf(0)
     private val messages = mutableIntStateOf(0)
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh.intValue++ }
     private val role = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh.intValue++ }
@@ -36,7 +38,7 @@ class MainActivity : ComponentActivity() {
             NoirTheme(look) {
                 androidx.compose.foundation.layout.Column {
                 BackToCall { startActivity(dev.k80.noir.dialer.call.CallActivity.intent(this@MainActivity)) }
-                MainScreen(app, messages.intValue, typed.value, { typed.value = it }, refresh.intValue, look, { look = it; app.settings.set("look", it.name) }, ::holds, ::askRole) { permissions.launch(NEEDED) }
+                MainScreen(app, messages.intValue, typed.value, { typed.value = it }, refresh.intValue, look, { look = it; app.settings.set("look", it.name) }, ::holds, ::askRole, openKeypad = openKeypad.intValue, openUpdates = openUpdates.intValue) { permissions.launch(NEEDED) }
                 }
             }
         }
@@ -53,7 +55,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent) {
+        if (intent.action == UPDATES) openUpdates.intValue++
         if (intent.action == MESSAGES) messages.intValue++
+        if (intent.action == ADD_CALL) {
+            typed.value = ""
+            openKeypad.intValue++
+        }
         intent.data?.takeIf { it.scheme == "tel" }?.schemeSpecificPart?.let { typed.value = it.take(60) }
     }
 
@@ -61,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private fun askRole(name: String) = role.launch(getSystemService(RoleManager::class.java).createRequestRoleIntent(name))
 
     companion object {
+        const val ADD_CALL = "dev.k80.noir.dialer.ADD_CALL"
+        const val UPDATES = "dev.k80.noir.dialer.UPDATES"
         const val MESSAGES = "messages"
         private val NEEDED = arrayOf(
             Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG,

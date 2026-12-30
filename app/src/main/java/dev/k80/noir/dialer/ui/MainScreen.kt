@@ -36,11 +36,12 @@ private enum class Tab(val label: Int, val icon: Int) {
 fun <T> loaded(start: T, vararg keys: Any?, read: () -> T): State<T> = produceState(start, *keys) { value = withContext(Dispatchers.IO) { read() } }
 
 @Composable
-fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) -> Unit, refresh: Int, look: Look, onLook: (Look) -> Unit, holds: (String) -> Boolean, askRole: (String) -> Unit, askPermissions: () -> Unit) {
+fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) -> Unit, refresh: Int, look: Look, onLook: (Look) -> Unit, holds: (String) -> Boolean, askRole: (String) -> Unit, openKeypad: Int = 0, openUpdates: Int = 0, askPermissions: () -> Unit) {
     val context = LocalContext.current
     val dialer = remember { Dialer(context) }
     var tab by rememberSaveable { mutableStateOf(Tab.KEYS) }
     var sounds by rememberSaveable { mutableStateOf(!app.settings.on(Settings.AGENT_ON)) }
+    LaunchedEffect(openKeypad) { if (openKeypad > 0) { tab = Tab.KEYS; sounds = false } }
     LaunchedEffect(messages) { if (messages > 0) { tab = Tab.MESSAGES; sounds = false } }
     val change by app.data.version.collectAsState()
     // Read as soon as the app opens, not only when somebody goes to the list.
@@ -54,6 +55,7 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
     var chosen by rememberSaveable { mutableStateOf("") }
     if (chosen.isNotEmpty()) NumberSheet(app, chosen, change, call) { chosen = "" }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) tab = Tab.KEYS }
+    LaunchedEffect(openUpdates) { if (openUpdates > 0) tab = Tab.SETTINGS }
     Scaffold(bottomBar = {
         NavigationBar { for (item in Tab.entries) NavigationBarItem(tab == item, { tab = item }, { Icon(painterResource(item.icon), null) }, label = { Text(stringResource(item.label), maxLines = 1) }) }
     }) { space ->
@@ -72,7 +74,7 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
                     }
                     if (sounds) RecordingsPage(app, change) else MessagesPage(app, change, call)
                 }
-                Tab.SETTINGS -> SettingsPage(app, change, look, onLook = onLook)
+                Tab.SETTINGS -> SettingsPage(app, change, look, updatesRequest = openUpdates, onLook = onLook)
             }
         } }
     }
