@@ -31,6 +31,21 @@ class DialerUpdatesTest {
         }
     }
 
+    @Test fun comparesUpToSixSegmentsWithZeroPadding() {
+        val four = release("v0.5.8.1", "NOIR-Dialer-v0.5.8.1.apk")
+        assertEquals("NOIR-Dialer-v0.5.8.1.apk", DialerUpdates.parseRelease(four, "0.5.8")?.name)
+        assertEquals("NOIR-Dialer-v0.5.8.1.apk", DialerUpdates.parseRelease(four, "0.5.8.0")?.name)
+        assertNull(DialerUpdates.parseRelease(four, "0.5.9"))
+        val three = release("v0.5.8", "NOIR-Dialer-v0.5.8.apk")
+        assertNull(DialerUpdates.parseRelease(three, "0.5.8.0.0.0"))
+        assertEquals("NOIR-Dialer-v0.5.8.apk", DialerUpdates.parseRelease(three, "0.5.7.9")?.name)
+        val six = release("v1.0.0.0.0.0", "NOIR-Dialer-v1.0.0.0.0.0.apk")
+        assertEquals("NOIR-Dialer-v1.0.0.0.0.0.apk", DialerUpdates.parseRelease(six, "0.9.9.9.9.9")?.name)
+        assertThrows(IllegalStateException::class.java) {
+            DialerUpdates.parseRelease(release("v1.0.0.0.0.0.0", "NOIR-Dialer-v1.0.0.0.0.0.0.apk"), "0.5.8")
+        }
+    }
+
     private fun release(tag: String, vararg assets: String) = JSONObject()
         .put("tag_name", tag)
         .put("assets", JSONArray(assets.map { JSONObject().put("name", it).put("state", "uploaded").put("size", 128) }))

@@ -19,7 +19,7 @@ internal object DialerUpdates {
     private const val JOB_ID = 527150
     private const val MAX_APK_BYTES = 150L * 1024 * 1024
     private const val MAX_METADATA_BYTES = 1024L * 1024
-    private val version = Regex("""v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})""")
+    private val version = Regex("""v?(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8})){0,5}""")
     private val client = OkHttpClient.Builder().followSslRedirects(false).callTimeout(10, TimeUnit.MINUTES)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     private val checker = client.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
@@ -48,12 +48,17 @@ internal object DialerUpdates {
         preferences(context).edit().putBoolean("enabled", enabled).apply()
     }
 
+    /** One to six dot-separated segments; the shorter side is zero-padded for comparison. */
+    private fun versionParts(value: String): List<Int>? =
+        version.matchEntire(value)?.value?.removePrefix("v")?.split(".")?.map { it.toInt() }
+
     internal fun parseRelease(metadata: JSONObject, installed: String): Release? {
         if (metadata.optBoolean("draft") || metadata.optBoolean("prerelease")) return null
         val tag = metadata.getString("tag_name")
-        val next = version.matchEntire(tag) ?: error("Unsupported release version format.")
-        val current = version.matchEntire(installed) ?: error("Unsupported installed version format.")
-        val order = (1..3).map { next.groupValues[it].toInt().compareTo(current.groupValues[it].toInt()) }
+        val next = versionParts(tag) ?: error("Unsupported release version format.")
+        val current = versionParts(installed) ?: error("Unsupported installed version format.")
+        val width = maxOf(next.size, current.size)
+        val order = (0 until width).map { i -> (next.getOrNull(i) ?: 0).compareTo(current.getOrNull(i) ?: 0) }
         if ((order.firstOrNull { it != 0 } ?: 0) <= 0) return null
         val name = "NOIR-Dialer-$tag.apk"
         val assets = metadata.getJSONArray("assets")
