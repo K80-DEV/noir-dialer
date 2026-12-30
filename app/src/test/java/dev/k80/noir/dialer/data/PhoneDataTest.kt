@@ -2,6 +2,7 @@ package dev.k80.noir.dialer.data
 
 import androidx.test.core.app.ApplicationProvider
 import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.TestPhoneApp
 import dev.k80.noir.dialer.agent.Ending
 import dev.k80.noir.dialer.agent.Facts
 import dev.k80.noir.dialer.agent.Role
@@ -23,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = PhoneApp::class)
+@Config(sdk = [35], application = TestPhoneApp::class)
 class PhoneDataTest {
     private val data get() = ApplicationProvider.getApplicationContext<PhoneApp>().data
 

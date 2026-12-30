@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.TestPhoneApp
 import dev.k80.noir.dialer.agent.CallAgent
 import dev.k80.noir.dialer.agent.Ending
 import dev.k80.noir.dialer.agent.Facts
@@ -34,7 +35,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Opens every page. With NOIR_SHOTS set to a folder, it also keeps pictures of them. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = PhoneApp::class)
+@Config(sdk = [35], application = TestPhoneApp::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PagesTest {
     @get:Rule val compose = createComposeRule()

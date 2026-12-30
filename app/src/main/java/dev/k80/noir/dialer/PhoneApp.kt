@@ -19,9 +19,10 @@ import dev.k80.noir.dialer.send.Uploads
 import dev.k80.noir.dialer.sip.SipKeeper
 import dev.k80.noir.dialer.sip.SipLines
 import dev.k80.noir.dialer.voicemail.CarrierVoicemail
+import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 
-class PhoneApp : Application() {
+open class PhoneApp : Application() {
     val data by lazy { PhoneData(this, vault) { settings.on(Settings.ENCRYPT_FIELDS, true) } }
     val settings by lazy { Settings(this) }
     val people by lazy { People(this, data) }
@@ -31,7 +32,10 @@ class PhoneApp : Application() {
     val pictures by lazy { Pictures(this) }
     val announcer by lazy { Announcer(this) }
     val transcriber by lazy { Transcriber(this) }
-    val vault by lazy { Vault() }
+    /** Key source for [vault]. Production uses the hardware-backed AndroidKeyStore; unit tests
+     *  override this (TestPhoneApp) because Robolectric has no AndroidKeyStore provider. */
+    open val vaultKeyProvider: () -> SecretKey = { Vault.phoneKey() }
+    val vault by lazy { Vault(vaultKeyProvider) }
     val uploads by lazy { Uploads(this) }
     val carrier by lazy { CarrierVoicemail(this) }
     val agent by lazy { CallAgent(this) }

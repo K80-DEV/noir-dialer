@@ -2,6 +2,7 @@ package dev.k80.noir.dialer.backup
 
 import androidx.test.core.app.ApplicationProvider
 import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.TestPhoneApp
 import dev.k80.noir.dialer.data.Note
 import dev.k80.noir.dialer.data.Recording
 import dev.k80.noir.dialer.data.Settings
@@ -23,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = PhoneApp::class)
+@Config(sdk = [35], application = TestPhoneApp::class)
 class BackupTest {
     private val app = ApplicationProvider.getApplicationContext<PhoneApp>()
     private val word = "correct horse".toCharArray()
