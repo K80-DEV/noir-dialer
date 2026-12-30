@@ -118,25 +118,11 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
     /** Posts a missed-call notification with Call back, Message, and Block actions. */
     fun missed(number: String, name: String) {
         if (number.isBlank()) return
-        val title = name.ifBlank { number }
+        val title = name.ifBlank { number }.ifBlank { context.getString(R.string.hidden_number) }
+        val key = if (number.isNotBlank()) number.hashCode() else (System.currentTimeMillis() and 0x7FFFFFFFL).toInt()
         val open = PendingIntent.getActivity(
-            context, number.hashCode(),
+            context, key,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val callback = PendingIntent.getActivity(
-            context, number.hashCode() + 1,
-            Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val text = PendingIntent.getActivity(
-            context, number.hashCode() + 2,
-            Intent(Intent.ACTION_SENDTO, android.net.Uri.fromParts("smsto", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val block = PendingIntent.getBroadcast(
-            context, number.hashCode() + 3,
-            Intent(context, CallReceiver::class.java).setAction(BLOCK_NUMBER).putExtra(EXTRA_NUMBER, number),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = Notification.Builder(context, MESSAGE)
@@ -146,10 +132,28 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
             .setContentIntent(open)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.call_back), callback).build())
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.message), text).build())
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.block), block).build())
-        runCatching { manager.notify("missed", number.hashCode(), builder.build()) }
+        if (number.isNotBlank()) {
+            val callback = PendingIntent.getActivity(
+                context, key + 1,
+                Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val text = PendingIntent.getActivity(
+                context, key + 2,
+                Intent(Intent.ACTION_SENDTO, android.net.Uri.fromParts("smsto", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val block = PendingIntent.getBroadcast(
+                context, key + 3,
+                Intent(context, CallReceiver::class.java).setAction(BLOCK_NUMBER).putExtra(EXTRA_NUMBER, number),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder
+                .addAction(Notification.Action.Builder(null, context.getString(R.string.call_back), callback).build())
+                .addAction(Notification.Action.Builder(null, context.getString(R.string.message), text).build())
+                .addAction(Notification.Action.Builder(null, context.getString(R.string.block), block).build())
+        }
+        runCatching { manager.notify("missed", key, builder.build()) }
     }
 
     private fun act(call: LiveCall, what: String) = PendingIntent.getBroadcast(
@@ -173,9 +177,16 @@ class CallReceiver : BroadcastReceiver() {
         if (intent.action == CallNotifier.BLOCK_NUMBER) {
             val number = intent.getStringExtra(CallNotifier.EXTRA_NUMBER).orEmpty()
             if (number.isNotBlank()) {
-                val app = PhoneApp.of(context)
-                app.data.block(dev.k80.noir.dialer.rules.BlockEntry(number, dev.k80.noir.dialer.rules.Match.EXACT))
                 context.getSystemService(NotificationManager::class.java)?.cancel("missed", number.hashCode())
+                val pending = goAsync()
+                val app = PhoneApp.of(context)
+                kotlin.concurrent.thread(name = "block-missed") {
+                    try {
+                        app.data.block(dev.k80.noir.dialer.rules.BlockEntry(number, dev.k80.noir.dialer.rules.Match.EXACT))
+                    } finally {
+                        pending.finish()
+                    }
+                }
             }
             return
         }
