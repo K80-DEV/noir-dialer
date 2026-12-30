@@ -25,7 +25,7 @@ class CallLogs(private val context: Context) {
         if (context.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return emptyList()
         val rows = arrayOf(CallLog.Calls._ID, CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION, CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.NUMBER_PRESENTATION)
         return runCatching {
-            context.contentResolver.query(CallLog.Calls.CONTENT_URI, rows, null, null, "${CallLog.Calls.DATE} DESC")?.use {
+            context.contentResolver.query(CallLog.Calls.CONTENT_URI.buildUpon().appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, "$most").build(), rows, null, null, "${CallLog.Calls.DATE} DESC")?.use {
                 buildList {
                     while (size < most && it.moveToNext()) {
                         val number = if (it.getInt(7) == CallLog.Calls.PRESENTATION_ALLOWED) it.getString(1).orEmpty() else ""

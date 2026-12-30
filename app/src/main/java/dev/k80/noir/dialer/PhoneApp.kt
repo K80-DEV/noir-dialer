@@ -25,6 +25,7 @@ class PhoneApp : Application() {
     val data by lazy { PhoneData(this) }
     val settings by lazy { Settings(this) }
     val people by lazy { People(this, data) }
+    val recent by lazy { dev.k80.noir.dialer.data.Recent({ dev.k80.noir.dialer.data.CallLogs(this).all(data) }, people::label) }
     val spam by lazy { SpamList(this) }
     val recorder by lazy { CallRecorder(this) }
     val pictures by lazy { Pictures(this) }

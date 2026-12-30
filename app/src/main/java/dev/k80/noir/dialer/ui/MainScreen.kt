@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.call.Dialer
-import dev.k80.noir.dialer.data.CallLogs
+import dev.k80.noir.dialer.data.LoggedCall
 import dev.k80.noir.dialer.data.Settings
 import dev.k80.noir.dialer.rules.Numbers
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +43,8 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
     var sounds by rememberSaveable { mutableStateOf(!app.settings.on(Settings.AGENT_ON)) }
     LaunchedEffect(messages) { if (messages > 0) { tab = Tab.MESSAGES; sounds = false } }
     val change by app.data.version.collectAsState()
+    // Read as soon as the app opens, not only when somebody goes to the list.
+    val recent by loaded(app.recent.last, refresh, change) { app.recent.read() }
     var ask by rememberSaveable { mutableStateOf("") }
     fun place(number: String, account: Dialer.Account? = null) { if (!dialer.call(number, account)) askPermissions() }
     val call: (String) -> Unit = { if (app.settings.on(Settings.ASK_SIM) && !dialer.emergency(it) && dialer.accounts().size > 1) ask = it else place(it) }
@@ -61,7 +63,7 @@ fun MainScreen(app: PhoneApp, messages: Int, typed: String, onTyped: (String) ->
             else if (remember(refresh) { !holds(RoleManager.ROLE_CALL_SCREENING) }) Setup(R.string.make_screening) { askRole(RoleManager.ROLE_CALL_SCREENING) }
             when (tab) {
                 Tab.KEYS -> Keys(typed, onTyped, { dialer.voicemail() }, call)
-                Tab.RECENT -> Recents(app, refresh, change, call) { chosen = it }
+                Tab.RECENT -> Recents(recent, call) { chosen = it }
                 Tab.PEOPLE -> Contacts(app, refresh, call) { chosen = it }
                 Tab.MESSAGES -> {
                     Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
@@ -123,8 +125,8 @@ private fun Line(title: String, below: String, red: Boolean = false, onClick: ()
 private fun Empty(text: Int) = Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) { Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
 @Composable
-private fun Recents(app: PhoneApp, refresh: Int, change: Int, call: (String) -> Unit, more: (String) -> Unit) {
-    val rows by loaded(emptyList(), refresh, change) { CallLogs(app).all(app.data).map { it to (it.name.ifEmpty { app.people.label(it.number) ?: it.number }) } }
+private fun Recents(rows: List<Pair<LoggedCall, String>>?, call: (String) -> Unit, more: (String) -> Unit) {
+    if (rows == null) return
     if (rows.isEmpty()) return Empty(R.string.no_calls)
     LazyColumn {
         items(rows, { it.first.id }) { (item, name) ->
