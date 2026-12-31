@@ -86,6 +86,16 @@ class DialerUpdatesTest {
         assertNull(DialerUpdates.fallbackRelease("v0.5.9", fragment, "0.6.0"))
     }
 
+    @Test fun readyFolderWipesStayInTheirOwnFamily() {
+        // The dialer APK must survive the helper download: the installer is handed that file after.
+        assertTrue(DialerUpdates.isDialerApk("NOIR-Dialer-v0.6.0.4.apk"))
+        assertFalse(DialerUpdates.isDialerApk("NOIR-Dialer-Helper-v0.6.0.4.apk"))
+        assertTrue(DialerUpdates.isHelperApk("NOIR-Dialer-Helper-v0.6.0.4.apk"))
+        assertFalse(DialerUpdates.isHelperApk("NOIR-Dialer-v0.6.0.4.apk"))
+        assertFalse(DialerUpdates.isDialerApk("something-else.apk"))
+        assertFalse(DialerUpdates.isHelperApk("something-else.apk"))
+    }
+
     private val fragment = """
         <li><a href="/K80-DEV/noir-dialer/releases/download/v0.6.0.1/NOIR-Dialer-v0.6.0.1.apk">d</a>
         <button value="sha256:9B26245FE8328F9CD0405D53F2E4FAE1DA18D4B9BDFE6D6EBBDCF6E9D87BE1E0"></li>

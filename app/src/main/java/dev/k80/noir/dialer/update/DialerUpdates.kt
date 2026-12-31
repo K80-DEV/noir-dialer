@@ -51,6 +51,14 @@ internal object DialerUpdates {
         if (tag == null) remove("skipped_tag") else putString("skipped_tag", tag)
     }.apply()
 
+    /**
+     * The names this updater manages: the dialer is NOIR-Dialer-<tag>.apk, the helper adds -Helper.
+     * Each download wipes only its own family from updates/ready, so the verified dialer APK is
+     * still there when the helper step finishes and the installer is handed its file.
+     */
+    internal fun isHelperApk(name: String) = name.startsWith("NOIR-Dialer-Helper")
+    internal fun isDialerApk(name: String) = name.startsWith("NOIR-Dialer-") && !isHelperApk(name)
+
     /** Downloads and checks the companion helper APK, and answers it with its version code. */
     @Synchronized
     fun downloadHelper(context: Context, release: Release): Pair<File, Long> {
@@ -91,7 +99,7 @@ internal object DialerUpdates {
             val file = File(folder, name)
             if (file.exists()) file.delete()
             check(partial.renameTo(file)) { "Could not save the verified helper update." }
-            folder.listFiles()?.filter { it != file && it.extension == "apk" }?.forEach { it.delete() }
+            folder.listFiles()?.filter { it.extension == "apk" && isHelperApk(it.name) && it != file }?.forEach { it.delete() }
             @Suppress("DEPRECATION")
             val version = context.packageManager.getPackageArchiveInfo(file.path, 0)?.longVersionCode ?: 0
             return file to version
@@ -283,7 +291,7 @@ internal object DialerUpdates {
             val file = File(folder, release.name)
             if (file.exists()) file.delete()
             check(partial.renameTo(file)) { "Could not save the verified update." }
-            folder.listFiles()?.filter { it != file && it.extension == "apk" }?.forEach { it.delete() }
+            folder.listFiles()?.filter { it.extension == "apk" && isDialerApk(it.name) && it != file }?.forEach { it.delete() }
             return file
         } finally {
             partial.delete()
