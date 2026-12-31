@@ -57,6 +57,7 @@ open class PhoneApp : Application() {
             runCatching { dev.k80.noir.dialer.data.AudioVault.cleanCache(this) }
             runCatching { data.pruneSpamTalks(settings.text(Settings.SPAM_KEEP_DAYS, "30").toIntOrNull() ?: 30) }
             runCatching { Recordings(this).tidy() }
+            runCatching { Recordings(this).sweep() }
         }
     }
 

@@ -3,6 +3,7 @@ package dev.k80.noir.dialer.agent
 import android.content.Context
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.record.AppLink
 import dev.k80.noir.talk.INoirTalk
 import java.io.IOException
@@ -13,8 +14,11 @@ import kotlin.concurrent.thread
 data class NoirInfo(val agent: String, val agentPronouns: String, val user: String, val userPronouns: String, val missing: List<String>, val online: List<String>)
 
 /** The way to NOIR, which lends its ears, its model and its voice. */
-class NoirLink(context: Context) : AppLink<INoirTalk>(context, listOf("dev.k80.noir.android"), "com.newoether.agora.call.TalkService", INoirTalk.Stub::asInterface) {
-    suspend fun info(talk: INoirTalk): NoirInfo = wait { talk.about() }.let {
+class NoirLink(private val context: Context) : AppLink<INoirTalk>(context, listOf("dev.k80.noir.android"), "com.newoether.agora.call.TalkService", INoirTalk.Stub::asInterface) {
+    suspend fun info(talk: INoirTalk): NoirInfo = facts(wait { talk.about() })
+
+    /** Without an answer nothing is known, also not that nothing is missing. */
+    internal fun facts(answer: Bundle?): NoirInfo = (answer ?: throw IOException(context.getString(R.string.noir_silent))).let {
         fun text(key: String) = it.getString(key).orEmpty()
         NoirInfo(text("agent"), text("agent_pronouns"), text("user"), text("user_pronouns"), it.getStringArrayList("missing").orEmpty(), it.getStringArrayList("online").orEmpty())
     }

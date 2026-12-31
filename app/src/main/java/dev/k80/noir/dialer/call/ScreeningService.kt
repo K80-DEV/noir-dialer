@@ -44,13 +44,14 @@ class ScreeningService : CallScreeningService() {
             val reason = runCatching {
                 val app = PhoneApp.of(this)
                 val number = Calls.number(details)
-                val contact = number.isNotEmpty() && app.people.name(number) != null
+                val contact = if (number.isEmpty()) false else app.people.has(number)
                 val listedSpam = number.isNotEmpty() && app.spam.lists(number)
                 val emergency = number.isNotEmpty() && runCatching { getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(false)
                 val emergencyCallback = details.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE)
                 val caller = Caller(
                     number,
-                    contact = contact,
+                    contact = contact == true,
+                    unsure = contact == null,
                     spam = listedSpam,
                     emergency = emergency,
                     emergencyCallback = emergencyCallback,
@@ -71,7 +72,7 @@ class ScreeningService : CallScreeningService() {
                         val otherCall = Calls.all.value.any { !it.over }
                         val agentBusy = app.agent.busy()
                         val plan = AnswerRules.plan(
-                            known = contact,
+                            known = contact == true,
                             suspect = suspect || listedSpam || forged,
                             emergency = false,
                             otherCall = otherCall,

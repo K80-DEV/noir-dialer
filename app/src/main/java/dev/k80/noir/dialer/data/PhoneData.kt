@@ -125,7 +125,7 @@ class PhoneData(context: Context, private val vault: Vault = Vault(), private va
     }
 
     /** Adds rows that are not here yet. Answers how many. */
-    fun merge(all: JSONObject): Int {
+    fun merge(all: JSONObject, now: Long = System.currentTimeMillis()): Int {
         var added = 0
         val db = writableDatabase
         db.beginTransaction()
@@ -155,6 +155,8 @@ class PhoneData(context: Context, private val vault: Vault = Vault(), private va
                 }
                 for (at in 0 until rows.length()) {
                     val row = rows.getJSONObject(at)
+                    // Its time was over long ago. It would ring at once, together with all others of an old backup.
+                    if (table == "reminders" && row.optLong("at") < now) continue
                     // Names of columns come from this app, never from the file.
                     val values = columns.map { col ->
                         if (!row.has(col)) null

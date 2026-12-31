@@ -25,6 +25,13 @@ class People(private val context: Context, private val data: PhoneData) {
     /** The name in the contacts, or the user's own label for the number. */
     fun label(number: String): String? = name(number) ?: number.takeIf { it.isNotEmpty() }?.let(data::tag)
 
+    /** Null if the contacts cannot be asked. That is something else than not being in them. */
+    fun has(number: String): Boolean? {
+        if (!may()) return null
+        val place = Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        return runCatching { context.contentResolver.query(place, arrayOf(PhoneLookup._ID), null, null, null)?.use { it.moveToFirst() } }.getOrNull()
+    }
+
     fun all(): List<Person> {
         if (!may()) return emptyList()
         val rows = arrayOf(Phone.CONTACT_ID, Phone.LOOKUP_KEY, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.PHOTO_THUMBNAIL_URI, Phone.STARRED)

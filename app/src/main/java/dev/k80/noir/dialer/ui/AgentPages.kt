@@ -85,13 +85,13 @@ private fun MessagesPageBody(app: PhoneApp, change: Int, call: (String) -> Unit)
                             if (talk.number.isNotEmpty()) {
                                 TextButton({ call(talk.number) }) { Text(stringResource(R.string.call_back)) }
                                 TextButton({ work { app.data.block(BlockEntry(talk.number)) } }) { Text(stringResource(R.string.block)) }
-                                TextButton({ work { app.data.block(BlockEntry(talk.number)); app.data.removeTalk(talk.id) } }) { Text(stringResource(R.string.block_and_delete), color = MaterialTheme.colorScheme.error) }
+                                TextButton({ work { app.data.block(BlockEntry(talk.number)); dev.k80.noir.dialer.record.Recordings(context).delete(talk) } }) { Text(stringResource(R.string.block_and_delete), color = MaterialTheme.colorScheme.error) }
                             }
                             val wanted = talk.facts.asksFor
                             if (wanted.isNotBlank() && wanted !in app.settings.list(Settings.AGENT_NOT_ME)) TextButton({
                                 work { app.settings.set(Settings.AGENT_NOT_ME, app.settings.list(Settings.AGENT_NOT_ME) + wanted); app.data.save(talk.copy(ending = Ending.NOT_ME, read = true)) }
                             }) { Text(stringResource(R.string.not_me, wanted)) }
-                            TextButton({ work { app.data.removeTalk(talk.id) } }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+                            TextButton({ work { dev.k80.noir.dialer.record.Recordings(context).delete(talk) } }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }

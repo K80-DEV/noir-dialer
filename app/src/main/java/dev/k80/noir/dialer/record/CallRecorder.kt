@@ -33,7 +33,7 @@ class CallRecorder(private val context: Context) {
     private class Run(val call: Taped, val helper: IPhoneHelper?, val file: File, val started: Long, val app: String)
 
     val state = MutableStateFlow(State())
-    val link = HelperLink(context)
+    private val link = HelperLink(context)
     val folder get() = File(context.filesDir, "recordings").apply { mkdirs() }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

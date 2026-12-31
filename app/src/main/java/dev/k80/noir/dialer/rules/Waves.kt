@@ -26,7 +26,7 @@ object Waves {
     private fun block(number: String): String? = Numbers.clean(number).takeIf { it.count(Char::isDigit) >= 9 }?.dropLast(LAST)
 
     fun suspicion(caller: Caller, past: List<Past>, settings: SuspectSettings, now: Long): Suspicion? {
-        if (caller.contact || caller.emergency || caller.emergencyCallback) return null
+        if (caller.contact || caller.unsure || caller.emergency || caller.emergencyCallback) return null
         val block = block(caller.number) ?: return null
         val same = past.filter { Numbers.relaxed(it.number, caller.number) }
         if (same.any { it.talked || it.known } || same.any { now - it.at in 0..AGAIN }) return null

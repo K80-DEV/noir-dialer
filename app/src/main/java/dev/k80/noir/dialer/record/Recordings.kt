@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.data.Recording
+import dev.k80.noir.dialer.data.Talk
 import dev.k80.noir.dialer.rules.Cleanup
 import dev.k80.noir.dialer.rules.FileNames
 import java.io.File
@@ -23,6 +24,17 @@ class Recordings(private val context: Context) {
     fun delete(recording: Recording) {
         file(recording).delete()
         app.data.removeRecording(recording.id)
+    }
+    /** A message with its sound. If that is a recording as well, it stays among the recordings. */
+    fun delete(talk: Talk) {
+        app.data.removeTalk(talk.id)
+        if (talk.file.isNotEmpty() && app.data.recordings().none { it.file == talk.file }) File(folder, File(talk.file).name).delete()
+    }
+
+    /** Older versions left the sound of deleted voicemails behind. What is new may still be on its way into the list. */
+    fun sweep(now: Long = System.currentTimeMillis()) {
+        val used = app.data.talks().map { it.file }.toSet()
+        folder.listFiles { file -> file.name.startsWith("carrier_") && file.name !in used && file.lastModified() < now - 86_400_000L }.orEmpty().forEach { it.delete() }
     }
 
     /** Deletes what is older than the user wants. */

@@ -118,7 +118,8 @@ class HomeService : Service() {
 
         fun certificate(): X509Certificate {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (store.getCertificate(NAME) as? X509Certificate)?.let { return it }
+            // Browsers refuse one that has run out.
+            (store.getCertificate(NAME) as? X509Certificate)?.takeIf { it.notAfter.time > System.currentTimeMillis() + 30L * 86_400_000 }?.let { return it }
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
                 initialize(KeyGenParameterSpec.Builder(NAME, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY).setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                     .setCertificateSubject(X500Principal("CN=NOIR Dialer")).setCertificateSerialNumber(BigInteger(64, java.security.SecureRandom()))

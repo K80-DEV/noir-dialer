@@ -54,7 +54,7 @@ class Reminders(private val context: Context) {
             val open = PendingIntent.getActivity(context, item.id.toInt(), Intent(context, MainActivity::class.java).setAction(Intent.ACTION_DIAL).setData(Uri.fromParts("tel", item.number, null)), PendingIntent.FLAG_IMMUTABLE)
             manager.notify("reminder", item.id.toInt(), Notification.Builder(context, "reminders").setSmallIcon(R.drawable.ic_call)
                 .setContentTitle(PhoneApp.of(context).people.label(item.number) ?: item.number).setContentText(item.text.ifEmpty { context.getString(R.string.reminder_call) })
-                .setCategory(Notification.CATEGORY_REMINDER).setContentIntent(open).setAutoCancel(true).setTimeoutAfter(10 * 60_000L).build())
+                .setCategory(Notification.CATEGORY_REMINDER).setContentIntent(open).setAutoCancel(true).build())
             data.removeReminder(item.id)
         }
         plan()

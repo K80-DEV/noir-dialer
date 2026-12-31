@@ -80,4 +80,53 @@ class PhoneDataTest {
         data.distrust(trust.number)
         assertTrue(data.trusted().isEmpty())
     }
+    @Test fun theSoundOfADeletedMessageGoesToo() {
+        val app = ApplicationProvider.getApplicationContext<PhoneApp>()
+        val actions = dev.k80.noir.dialer.record.Recordings(app)
+        fun sound(name: String) = java.io.File(app.recorder.folder, name).apply { writeText("sound") }
+        fun talk(file: String) = Talk(0, "+15550100123", "Sam", 5, Role.VOICEMAIL, Ending.CARRIER, Facts(), "", file).let { it.copy(id = data.save(it)) }
+        val voicemail = sound("carrier_1_1.amr")
+        val both = sound("2030_agent1.m4a")
+        data.save(Recording(0, both.name, "+15550100123", "Sam", true, 5, 2))
+        actions.delete(talk(voicemail.name))
+        actions.delete(talk(both.name))
+        assertTrue(!voicemail.exists() && both.exists() && data.talks().isEmpty())
+        // Left behind by an older version, still in use, and just arriving.
+        val left = sound("carrier_1_2.amr").apply { setLastModified(1_000) }
+        val used = sound("carrier_1_3.amr").apply { setLastModified(1_000) }.also { talk(it.name) }
+        val fresh = sound("carrier_1_4.amr")
+        both.setLastModified(1_000)
+        actions.sweep()
+        assertEquals(listOf(false, true, true, true), listOf(left, used, fresh, both).map { it.exists() })
+    }
+    @Test fun anOldBackupDoesNotRingForWhatIsLongOver() {
+        val row = { at: Long -> org.json.JSONObject().put("number", "+15550100123").put("text", "x").put("at", at) }
+        data.merge(org.json.JSONObject().put("reminders", org.json.JSONArray().put(row(1_000)).put(row(9_000))), now = 5_000)
+        assertEquals(listOf(9_000L), data.reminders().map { it.at })
+    }
+    @Test fun aReminderStaysUntilSomebodySeesIt() {
+        val app = ApplicationProvider.getApplicationContext<PhoneApp>()
+        data.save(Reminder(0, "+15550100123", "Call back", 1_000))
+        dev.k80.noir.dialer.call.Reminders(app).ring()
+        val shown = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.single { it.tag == "reminder" }.notification
+        assertEquals(0L, shown.timeoutAfter)
+        assertTrue(data.reminders().isEmpty())
+    }
+    @Test fun withoutAccessToTheContactsNobodyIsTakenForAStranger() {
+        val app = ApplicationProvider.getApplicationContext<PhoneApp>()
+        assertEquals(null, app.people.has("+15550100123"))
+        val time = java.time.LocalDateTime.of(2030, 1, 1, 12, 0)
+        val strict = dev.k80.noir.dialer.rules.BlockSettings(unknown = true, spam = true)
+        fun reason(caller: dev.k80.noir.dialer.rules.Caller) = dev.k80.noir.dialer.rules.BlockRules.reason(caller, strict, time)
+        val caller = dev.k80.noir.dialer.rules.Caller("+15550100123")
+        assertEquals(dev.k80.noir.dialer.rules.BlockReason.UNKNOWN, reason(caller))
+        assertEquals(null, reason(caller.copy(unsure = true)))
+        assertEquals(dev.k80.noir.dialer.rules.BlockReason.SPAM, reason(caller.copy(unsure = true, spam = true)))
+        assertEquals(null, dev.k80.noir.dialer.rules.Waves.suspicion(caller.copy(unsure = true), emptyList(), dev.k80.noir.dialer.rules.SuspectSettings(twice = true), 0))
+    }
+    @Test fun anEmptyAnswerOfNoirBecomesAMessage() {
+        val app = ApplicationProvider.getApplicationContext<PhoneApp>()
+        val wrong = runCatching { dev.k80.noir.dialer.agent.NoirLink(app).facts(null) }.exceptionOrNull()
+        assertEquals("NOIR does not answer.", (wrong as java.io.IOException).message)
+    }
 }

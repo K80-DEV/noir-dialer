@@ -131,8 +131,13 @@ private fun AddNumber(title: Int, add: (String) -> Unit) {
 private fun RecordingPart(app: PhoneApp) {
     val context = LocalContext.current
     var checkTick by remember { mutableIntStateOf(0) }
-    val state by produceState<HelperLink.State?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.state() } }
-    val agentAudio by produceState<Int?>(null, checkTick) { value = withContext(Dispatchers.IO) { app.recorder.link.agentState() } }
+    val state by produceState<HelperLink.State?>(null, checkTick) {
+        // A way of its own. Asking on the one of a running recording would end that recording.
+        value = withContext(Dispatchers.IO) { HelperLink(app).run { try { state() } finally { release() } } }
+    }
+    val agentAudio by produceState<Int?>(null, checkTick) {
+        value = withContext(Dispatchers.IO) { HelperLink(app).run { try { agentState() } finally { release() } } }
+    }
     state?.let {
         Text(stringResource(when (it) {
             HelperLink.State.READY -> R.string.helper_ready

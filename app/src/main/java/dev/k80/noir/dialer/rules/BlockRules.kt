@@ -33,7 +33,9 @@ data class BlockSettings(
     val spam: Boolean = false,
 )
 
-data class Caller(val number: String, val contact: Boolean = false, val spam: Boolean = false, val emergency: Boolean = false, val emergencyCallback: Boolean = false)
+data class Caller(val number: String, val contact: Boolean = false, val spam: Boolean = false, val emergency: Boolean = false, val emergencyCallback: Boolean = false,
+    /** The contacts could not be asked, so this may be a friend. */
+    val unsure: Boolean = false)
 
 object BlockRules {
     /** Why this caller is refused, or null to let it ring. In doubt it rings. */
@@ -45,6 +47,6 @@ object BlockRules {
         if (settings.entries.any { it.fits(caller.number, time) }) return BlockReason.LISTED
         if (caller.contact) return null
         if (settings.spam && caller.spam) return BlockReason.SPAM
-        return BlockReason.UNKNOWN.takeIf { settings.unknown }
+        return BlockReason.UNKNOWN.takeIf { settings.unknown && !caller.unsure }
     }
 }
