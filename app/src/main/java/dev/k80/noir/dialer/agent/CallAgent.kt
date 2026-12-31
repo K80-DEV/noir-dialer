@@ -40,6 +40,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Seconds a caller may wait in silence for agent screening before the failsafe rings the phone.
+ * With a healthy NOIR the agent locks in within a few seconds, so this rarely fires; if the
+ * agent never locks in, the phone rings as usual and a person can answer.
+ */
+private const val SCREEN_FAILSAFE_SECONDS = 8L
+
 /** Puts the agent on a call: gets NOIR and the helper ready, answers, lets it talk, and keeps what was said. */
 class CallAgent(private val context: Context) {
     enum class Phase { IDLE, PREPARING, TALKING, ASKING_USER }
@@ -174,6 +181,13 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
         val queuedNow = synchronized(queue) { queue.size }
         state.value = State(call.id, Phase.PREPARING, queuedCount = queuedNow)
         job = scope.launch {
+            // Failsafe: a silenced screening call must never wait on a stuck agent. If the
+            // agent has not locked in within SCREEN_FAILSAFE_SECONDS, let the call ring
+            // audibly so a person can answer. Cancels with the job (taken, gone, or done).
+            val failsafe = if (role == Role.SCREEN) launch {
+                delay(SCREEN_FAILSAFE_SECONDS * 1000)
+                if (now(call.id)?.ringing == true && state.value.phase == Phase.PREPARING) ringLoud(call.id)
+            } else null
             var problem = ""
             try {
                 talk(call, role)
@@ -185,6 +199,7 @@ Total: ${System.currentTimeMillis() - startAll} ms"""
                 // The caller already hears the line, but nobody speaks. Now only the user can help.
                 if (role != Role.HANDED && now(call.id)?.ringing == false && !fetch(call, state.value.facts)) now(call.id)?.let(Calls::hangUp)
             } finally {
+                failsafe?.cancel()
                 withContext(NonCancellable) {
                     ringer.stop()
                     noir.release()
