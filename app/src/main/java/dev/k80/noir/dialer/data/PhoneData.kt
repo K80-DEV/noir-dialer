@@ -261,6 +261,17 @@ class PhoneData(context: Context, private val vault: Vault = Vault(), private va
         "caller" to talk.facts.name, "company" to talk.facts.company, "reason" to sealIfOn(talk.facts.reason), "asks" to sealIfOn(talk.facts.asksFor), "message" to sealIfOn(talk.facts.message), "text" to sealIfOn(talk.text), "file" to talk.file, "read" to talk.read,
     )
 
+    /** Without opening anything that is sealed, which takes a while for a long list. */
+    fun talkHeads(): List<Talk> = list("SELECT id,number,name,at,ending,caller,company,file,read FROM talks ORDER BY at DESC") {
+        Talk(getLong(0), getString(1), getString(2), getLong(3), Role.SCREEN, Ending.entries.firstOrNull { it.name == getString(4) } ?: Ending.MESSAGE, Facts(getString(5), getString(6)), "", getString(7), getInt(8) != 0)
+    }
+
+    /** What one caller has said, in a few words, or "" if there was nothing. */
+    fun talkWords(id: Long): String = list("SELECT message,reason FROM talks WHERE id=$id") { vault.openField(getString(0)).ifBlank { vault.openField(getString(1)) }.trim() }.firstOrNull().orEmpty()
+
+    /** Number and time of each message that was not opened yet. */
+    fun unreadTalks(): List<Pair<Long, Long>> = list("SELECT id,at FROM talks WHERE read=0") { getLong(0) to getLong(1) }
+
     fun removeTalk(id: Long) = remove("talks", "id=?", "$id")
 
     /** Deletes SPAM/SILENT agent talk logs older than [days]. Returns number removed. */

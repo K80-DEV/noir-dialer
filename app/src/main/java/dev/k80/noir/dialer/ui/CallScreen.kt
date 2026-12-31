@@ -4,6 +4,7 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -11,12 +12,14 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,11 +37,11 @@ import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.agent.CallAgent
-import dev.k80.noir.dialer.call.Calls
 import dev.k80.noir.dialer.call.CallRoutes
-import dev.k80.noir.dialer.call.OutputType
+import dev.k80.noir.dialer.call.Calls
 import dev.k80.noir.dialer.call.Dialer
 import dev.k80.noir.dialer.call.LiveCall
+import dev.k80.noir.dialer.call.OutputType
 import dev.k80.noir.dialer.data.Note
 import dev.k80.noir.dialer.data.PhoneData
 import dev.k80.noir.dialer.data.Pictures
@@ -92,11 +95,22 @@ fun CallScreen(
                 }
             }
             var keys by rememberSaveable { mutableStateOf(false) }
+            // Kept here, so that closing the keypad does not lose it.
+            var pressed by rememberSaveable(call.id) { mutableStateOf("") }
             var notesOpen by remember(call.id) { mutableStateOf(false) }
             // Stays in place while a long talk below it scrolls.
-            Text(call.name.ifEmpty { stringResource(R.string.hidden_number) }, Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (call.number != call.name) Text(call.number, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val agentActive = talk.call == call.id && talk.phase != CallAgent.Phase.IDLE
+            // A picture of its own, or a talk that needs the room, takes its place.
+            if (picture == null && !agentActive && !keys) {
+                val where = LocalContext.current
+                val photo by loaded<String?>(null, call.number) { PhoneApp.of(where).people.photo(call.number) }
+                Box(Modifier.padding(top = 24.dp)) { Avatar(call.name.takeIf { it != call.number }.orEmpty(), photo, 96.dp) }
+            }
+            Text(pretty(call.name).ifEmpty { stringResource(R.string.hidden_number) }, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // The buttons keep to the bottom, where the thumb is, as long as there is room.
+            BoxWithConstraints(Modifier.weight(1f)) { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (call.number != call.name) Text(pretty(call.number), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val areaHint = remember(call.number) { dev.k80.noir.dialer.rules.AreaCodes.lookup(call.number) }
                 if (areaHint != null && call.name == call.number) {
                     Text(areaHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -109,18 +123,10 @@ fun CallScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(status(call), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                 val callContext = LocalContext.current
-                LaunchedEffect(call.id, call.held) {
-                    val onHold = dev.k80.noir.dialer.PhoneApp.of(callContext).settings.on(dev.k80.noir.dialer.data.Settings.HOLD_MUSIC_ON_HOLD, true)
-                    if (call.held && onHold) dev.k80.noir.dialer.agent.HoldMusic.start(callContext)
-                    else dev.k80.noir.dialer.agent.HoldMusic.stop()
-                }
-                DisposableEffect(call.id) {
-                    onDispose { dev.k80.noir.dialer.agent.HoldMusic.stop() }
-                }
                 val disabledCalls by Calls.proximityDisabled.collectAsState()
                 val proximityOff = call.id in disabledCalls
                 val onEarpiece = call.state == Call.STATE_ACTIVE && outputs.current?.type == dev.k80.noir.dialer.call.OutputType.EARPIECE
-                if (onEarpiece) {
+                if (onEarpiece && !keys) {
                     AssistChip(
                         onClick = { Calls.setProximityDisabled(call.id, !proximityOff) },
                         label = { Text(stringResource(if (proximityOff) R.string.proximity_enable else R.string.proximity_disable)) },
@@ -130,7 +136,7 @@ fun CallScreen(
                 val simLabel = remember(call.id, call.call.details?.accountHandle) {
                     Dialer(callContext).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = false)
                 }
-                if (!simLabel.isNullOrBlank()) {
+                if (!simLabel.isNullOrBlank() && !keys) {
                     Text(
                         simLabel,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -151,20 +157,23 @@ fun CallScreen(
                 }
                 if (recording.recording) Text("● " + stringResource(R.string.recording), color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 8.dp))
                 if (recording.problem.isNotEmpty()) Text(recording.problem, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-                val agentActive = talk.call == call.id && talk.phase != CallAgent.Phase.IDLE
                 if (agentActive) AgentCard(talk, agent::takeOver, agent::notNow)
                 else {
                     if (talk.call == call.id && talk.problem.isNotEmpty()) Text(talk.problem, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-                    if (agentOn && call.sip == null && !call.emergency && !call.conference && (call.ringing || call.state == Call.STATE_ACTIVE)) FilledTonalButton({ agent.hand(call) }, Modifier.padding(top = 12.dp)) { Icon(painterResource(R.drawable.ic_agent), null, Modifier.padding(end = 8.dp)); Text(stringResource(R.string.to_agent)) }
+                    if (!keys && agentOn && call.sip == null && !call.emergency && !call.conference && (call.ringing || call.state == Call.STATE_ACTIVE)) FilledTonalButton({ agent.hand(call) }, Modifier.padding(top = 12.dp)) { Icon(painterResource(R.drawable.ic_agent), null, Modifier.padding(end = 8.dp)); Text(stringResource(R.string.to_agent)) }
                 }
-                Spacer(Modifier.height(24.dp))
+              }
+              Column(Modifier.padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 rest?.takeIf { it.first == call.id }?.let { (_, digits) -> Button({ call.call.postDialContinue(true); Calls.rest.value = null }) { Text(stringResource(R.string.send_digits, digits)) } }
                 if (call.state == Call.STATE_SELECT_PHONE_ACCOUNT) Sims(call)
-                else if (!call.ringing) if (keys) ToneKeys(call) else Actions(call, outputs, recording, onAdd, if (agentActive) null else onRecord, data, notesOpen) { notesOpen = true }
-            }
-            if (call.ringing) Ringing(call) else Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 12.dp), Arrangement.SpaceEvenly, Alignment.Top) {
+                else if (!call.ringing) if (keys) ToneKeys(call, pressed) { pressed += it } else Actions(call, outputs, recording, onAdd, if (agentActive) null else onRecord, data, notesOpen) { notesOpen = true }
+              }
+            } }
+            // The same three columns as the buttons above, so that hanging up is in the middle.
+            if (call.ringing) Ringing(call, calls.any { it.id != call.id && it.state == Call.STATE_ACTIVE }) else Row(Modifier.padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Action(R.string.keypad, R.drawable.ic_keys, keys) { keys = !keys }
-                Round(stringResource(R.string.hang_up), DANGER) { Calls.hangUp(call) }
+                Round(stringResource(R.string.hang_up), DANGER, Modifier.width(96.dp)) { Calls.hangUp(call) }
+                Spacer(Modifier.width(96.dp))
             }
             if (notesOpen && data != null && call.number.isNotEmpty()) {
                 CallNotesDialog(call, data) { notesOpen = false }
@@ -178,6 +187,8 @@ private val GO = Color(0xFF1E8E4E)
 
 @Composable
 private fun status(call: LiveCall): String {
+    val music by Calls.music.collectAsState()
+    if (music == call.id && call.state == Call.STATE_ACTIVE) return stringResource(if (Calls.musicPlays.collectAsState().value) R.string.on_hold_music else R.string.on_hold_open)
     if (call.state != Call.STATE_ACTIVE || call.since <= 0) return stringResource(when (call.state) {
         Call.STATE_RINGING -> R.string.incoming_call
         Call.STATE_HOLDING -> R.string.on_hold
@@ -261,7 +272,7 @@ private fun Waiting(call: LiveCall) = Card(Modifier.fillMaxWidth().padding(botto
 }
 
 @Composable
-private fun Ringing(call: LiveCall) {
+private fun Ringing(call: LiveCall, busy: Boolean) {
     val context = LocalContext.current
     var texts by remember(call.id) { mutableStateOf(false) }
     val defaults = listOf(stringResource(R.string.reply_late), stringResource(R.string.reply_text), stringResource(R.string.reply_way))
@@ -275,18 +286,20 @@ private fun Ringing(call: LiveCall) {
         } else if (call.number.isNotEmpty()) TextButton({ texts = true }) { Text(stringResource(R.string.message)) }
         Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 16.dp), Arrangement.SpaceEvenly) {
             Round(stringResource(R.string.decline), DANGER) { Calls.hangUp(call) }
-            Round(stringResource(R.string.answer), GO) { Calls.answer(call) }
+            // Android puts the call that is going on on hold by itself.
+            if (busy) Round(stringResource(R.string.end_and_answer), GO, Modifier.width(96.dp)) { Calls.endAndAnswer(call) }
+            Round(stringResource(if (busy) R.string.hold_and_answer else R.string.answer), GO, if (busy) Modifier.width(96.dp) else Modifier) { Calls.answer(call) }
         }
     }
 }
 
 @Composable
-private fun Round(label: String, color: Color, onClick: () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Round(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
     FilledIconButton(onClick, Modifier.size(72.dp), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(color, Color.White)) {
         // The handset lies down to hang up, as everywhere.
         Icon(painterResource(R.drawable.ic_call), label, Modifier.size(32.dp).rotate(if (color == DANGER) 135f else 0f))
     }
-    Text(label, Modifier.padding(top = 6.dp))
+    Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
 }
 
 @Suppress("DEPRECATION")
@@ -304,13 +317,14 @@ private fun Actions(
 ) {
     var mergeMenu by remember(call.id) { mutableStateOf(false) }
     var manage by remember(call.id) { mutableStateOf(false) }
-    FlowRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(16.dp), maxItemsInEachRow = 3) {
+    FlowRow(Modifier.width(312.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(16.dp), maxItemsInEachRow = 3) {
         Action(R.string.mute, R.drawable.ic_mute, audio.muted) { Calls.mute(!audio.muted) }
         AudioOutput(audio)
         if (data != null && call.number.isNotEmpty()) Action(R.string.call_notes, R.drawable.ic_messages, notesOpen, onOpenNotes)
         if (call.state == Call.STATE_ACTIVE && !call.emergency) MicrophoneOptions(call)
         if (onRecord != null && !call.emergency && call.state == Call.STATE_ACTIVE) Action(R.string.record, R.drawable.ic_record, recording.recording) { onRecord(call) }
-        if (call.canHold || call.held) Action(if (call.held) R.string.resume else R.string.hold, R.drawable.ic_hold, call.held) { Calls.hold(call) }
+        val waiting = call.held || Calls.music.collectAsState().value == call.id
+        if (call.canHold || waiting) Action(if (waiting) R.string.resume else R.string.hold, R.drawable.ic_hold, waiting) { Calls.hold(call) }
         if (call.sip != null && call.state == Call.STATE_ACTIVE) Transfer(call)
         if (call.canMerge) Box {
             Action(R.string.merge, R.drawable.ic_merge, false) {
@@ -434,7 +448,7 @@ private fun Transfer(call: LiveCall) {
 private fun Action(label: Int, icon: Int, on: Boolean, onClick: () -> Unit) = Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     FilledTonalIconToggleButton(on, { onClick() }, Modifier.size(64.dp), shape = CircleShape, colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
         MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface, checkedContainerColor = MaterialTheme.colorScheme.primary, checkedContentColor = MaterialTheme.colorScheme.onPrimary)) {
-        Icon(painterResource(icon), null, Modifier.size(28.dp))
+        Icon(painterResource(icon), stringResource(label), Modifier.size(28.dp))
     }
     Text(stringResource(label), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 1)
 }
@@ -514,15 +528,22 @@ private val OutputType.icon: Int get() = when (this) {
     else -> R.drawable.ic_speaker
 }
 
+/** What is pressed here goes to the other end of the call. It has a line of its own, so that nobody takes it for the caller's number. */
 @Composable
-private fun ToneKeys(call: LiveCall) {
-    var typed by rememberSaveable(call.id) { mutableStateOf("") }
-    Text(typed.takeLast(20), style = MaterialTheme.typography.headlineSmall)
-    for (row in listOf("123", "456", "789", "*0#")) Row {
-        for (sign in row) Box(Modifier.size(84.dp, 60.dp).semantics { role = Role.Button; onClick { Calls.tone(call, sign); Calls.toneOff(call); typed += sign; true } }
-            // The tone sounds as long as the finger stays, as some answering machines want it.
-            .pointerInput(call.id) { awaitEachGesture { awaitFirstDown(); typed += sign; Calls.tone(call, sign); try { waitForUpOrCancellation() } finally { Calls.toneOff(call) } } }, Alignment.Center) {
-            Text("$sign", style = MaterialTheme.typography.headlineMedium)
+private fun ToneKeys(call: LiveCall, pressed: String, press: (Char) -> Unit) = Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+    Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.padding(16.dp, 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.keys_pressed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(pressed.ifEmpty { "–" }, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
+    }
+    for (row in listOf("123", "456", "789", "*0#")) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        for (sign in row) Box(
+            Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .semantics { role = Role.Button; onClick { Calls.tone(call, sign); Calls.toneOff(call); press(sign); true } }
+                // The tone sounds as long as the finger stays, as some answering machines want it.
+                .pointerInput(call.id) { awaitEachGesture { awaitFirstDown(); press(sign); Calls.tone(call, sign); try { waitForUpOrCancellation() } finally { Calls.toneOff(call) } } },
+            Alignment.Center,
+        ) { Text("$sign", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall) }
     }
 }

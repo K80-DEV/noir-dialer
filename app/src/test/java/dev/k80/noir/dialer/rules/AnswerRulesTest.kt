@@ -24,6 +24,17 @@ class AnswerRulesTest {
         assertEquals(Plan.RING, plan(all, other = true))
     }
 
+    @Test fun whoMayAlwaysRingIsNotScreened() {
+        val all = AnswerSettings(true, Screens.ALL, false, listOf("1"))
+        assertEquals(Plan.RING, AnswerRules.plan(true, false, false, false, "1", all, always = true))
+        assertEquals(Plan.RING_THEN_AGENT, AnswerRules.plan(true, false, false, false, "1", all.copy(voicemail = true), always = true))
+        val numbers = listOf("+15550100123")
+        assertEquals(true, AnswerRules.always("5550100123", numbers, forged = false))
+        assertEquals("a faked number", false, AnswerRules.always("+15550100123", numbers, forged = true))
+        assertEquals(false, AnswerRules.always("+15550100124", numbers, forged = false))
+        assertEquals("a hidden number", false, AnswerRules.always("", numbers, forged = false))
+    }
+
     @Test fun hiddenCallsOfOtherApps() {
         fun runs(app: String, category: String = "", type: Int = 0, ongoing: Boolean = true, foreground: Boolean = true, counts: Boolean = false, talking: Boolean = true) =
             AppCallRules.runs(AppCallRules.Seen(app, category, type, ongoing, foreground, counts), talking, "dev.k80.noir.dialer")

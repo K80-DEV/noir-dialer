@@ -1,7 +1,7 @@
 package dev.k80.noir.dialer.helper
 
-import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -22,8 +22,11 @@ class HelperWatchdog(
     private val delaysSeconds: LongArray = longArrayOf(5L, 15L, 30L, 60L, 120L),
     private val failureNoticeAfter: Int = 3,
 ) {
-    private val executor = Executors.newSingleThreadScheduledExecutor {
-        Thread(it, "helper-watchdog").apply { isDaemon = true }
+    /** Every start of the service makes a new one of these, so its thread has to end by itself. */
+    private val executor = ScheduledThreadPoolExecutor(1) { Thread(it, "helper-watchdog").apply { isDaemon = true } }.apply {
+        setKeepAliveTime(10, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+        removeOnCancelPolicy = true
     }
     private val running = AtomicBoolean(false)
     private val attempt = AtomicInteger(0)

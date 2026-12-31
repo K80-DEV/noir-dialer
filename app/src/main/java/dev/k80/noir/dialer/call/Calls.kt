@@ -7,7 +7,13 @@ import dev.k80.noir.dialer.sip.SipConnections
 import android.telecom.Call
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One call as the call screen shows it. */
 data class LiveCall(
@@ -19,6 +25,10 @@ data class LiveCall(
     val sip: String? = null,
     val micProcessing: MicProcessing? = null,
     val participants: List<Participant> = emptyList(),
+    /** The agent is about to answer it, so nothing opens and nothing rings. */
+    val forAgent: Boolean = false,
+    /** Rings although the phone is on silent, with a sound of its own. */
+    val always: Boolean = false,
 ) {
     val ringing get() = state == Call.STATE_RINGING
     val over get() = state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING
@@ -49,6 +59,11 @@ object Calls {
         }
     }
 
+    /** The call that is on hold with its line open, or 0. To Android it is still an active one. */
+    val music = MutableStateFlow(0)
+    /** Whether the other person really hears music in it. */
+    val musicPlays = MutableStateFlow(false)
+
     /** Digits that wait for the user's word before they are sent, by call. */
     val rest = MutableStateFlow<Pair<Int, String>?>(null)
 
@@ -56,6 +71,12 @@ object Calls {
     val foreign = java.util.concurrent.atomic.AtomicInteger()
 
     @Volatile var service: PhoneCallService? = null
+
+    private val quieted = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Android was asked to keep this number silent only because the agent was going to speak first, not because it is suspicious. */
+    fun quietForAgent(number: String) { quieted[number] = System.currentTimeMillis() }
+    fun wasQuietForAgent(number: String) = quieted.remove(number)?.let { System.currentTimeMillis() - it < 60_000 } == true
 
     private val ids = java.util.concurrent.atomic.AtomicInteger()
 
@@ -74,9 +95,21 @@ object Calls {
     } ?: calls.firstOrNull()
 
     fun answer(call: LiveCall) = call.call.answer(VideoProfile.STATE_AUDIO_ONLY)
+    /** Ends the call that is going on and answers this one. */
+    fun endAndAnswer(call: LiveCall) {
+        all.value.filter { it.id != call.id && it.state == Call.STATE_ACTIVE }.forEach(::hangUp)
+        later.launch {
+            withTimeoutOrNull(4_000) { all.first { now -> now.none { it.id != call.id && it.state == Call.STATE_ACTIVE } } }
+            all.value.firstOrNull { it.id == call.id && it.ringing }?.let(::answer)
+        }
+    }
+    private val later = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     fun hangUp(call: LiveCall) = if (call.ringing) call.call.reject(false, null) else call.call.disconnect()
     fun decline(call: LiveCall, text: String) = call.call.reject(true, text)
-    fun hold(call: LiveCall) = if (call.held) call.call.unhold() else call.call.hold()
+    fun hold(call: LiveCall) {
+        if (call.held) call.call.unhold() else if (service?.holdWithMusic(call) != true) call.call.hold()
+    }
     fun merge(call: LiveCall) {
         val candidates = call.call.conferenceableCalls
         if (candidates.size == 1) call.call.conference(candidates.single())

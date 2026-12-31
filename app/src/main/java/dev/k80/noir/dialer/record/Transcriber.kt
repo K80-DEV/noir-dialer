@@ -33,7 +33,7 @@ class Transcriber(private val context: Context) {
             val unknown = info.online - app.settings.list(Settings.AGENT_AGREED).toSet()
             if (unknown.isNotEmpty()) return context.getString(R.string.noir_not_agreed, unknown.joinToString())
             val parts = ArrayList<String>()
-            pieces(Recordings(context).file(recording)) { sound -> link.hear(talk, sound).trim().takeIf { it.isNotEmpty() }?.let(parts::add) }
+            Recordings(context).read(recording) { file -> pieces(file) { sound -> link.hear(talk, sound).trim().takeIf { it.isNotEmpty() }?.let(parts::add) } }
             if (parts.isEmpty()) return context.getString(R.string.agent_no_words)
             // The note may have been changed meanwhile.
             app.data.recordings().firstOrNull { it.id == recording.id }?.let { app.data.save(it.copy(transcript = parts.joinToString("\n"))) }
@@ -52,7 +52,7 @@ class Transcriber(private val context: Context) {
         val cutter = SpeechCutter()
         var open = ByteArray(0)
         var rest = ByteArray(0)
-        decode(file) { sound ->
+        decode({ it.setDataSource(file.path) }, context.getString(R.string.cannot_play)) { sound ->
             val all = rest + sound
             var at = 0
             while (at + SpeechCutter.PART <= all.size) {
@@ -67,42 +67,43 @@ class Transcriber(private val context: Context) {
         if (open.isNotEmpty()) use(open)
     }
 
-    private suspend fun decode(file: File, use: suspend (ByteArray) -> Unit) {
-        val source = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
-            source.setDataSource(file.path)
-            val track = (0 until source.trackCount).firstOrNull { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") } ?: throw IOException(context.getString(R.string.cannot_play))
-            source.selectTrack(track)
-            val format = source.getTrackFormat(track)
-            val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
-            decoder.configure(format, null, null, 0)
-            decoder.start()
-            val info = MediaCodec.BufferInfo()
-            var over = false
-            while (true) {
-                if (!over) decoder.dequeueInputBuffer(10_000).takeIf { it >= 0 }?.let { index ->
-                    val count = source.readSampleData(decoder.getInputBuffer(index)!!, 0)
-                    if (count < 0) { over = true; decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
-                    else { decoder.queueInputBuffer(index, 0, count, source.sampleTime, 0); source.advance() }
-                }
-                val index = decoder.dequeueOutputBuffer(info, 10_000)
-                if (index < 0) continue
-                val data = decoder.getOutputBuffer(index)!!.apply { position(info.offset); limit(info.offset + info.size) }
-                val now = decoder.outputFormat
-                val sound = mono(data, now.getInteger(MediaFormat.KEY_CHANNEL_COUNT), now.containsKey(MediaFormat.KEY_PCM_ENCODING) && now.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT)
-                decoder.releaseOutputBuffer(index, false)
-                if (sound.isNotEmpty()) use(AgentTape.convert(sound, now.getInteger(MediaFormat.KEY_SAMPLE_RATE)))
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
-            }
-        } finally {
-            codec?.let { runCatching { it.stop() }; it.release() }
-            source.release()
-        }
-    }
-
     companion object {
         private val LOCK = Mutex()
+
+        /** Any sound that Android can read, as 16-bit mono of [SpeechCutter.RATE] Hz, piece by piece. */
+        suspend fun decode(open: (MediaExtractor) -> Unit, unreadable: String, use: suspend (ByteArray) -> Unit) {
+            val source = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                open(source)
+                val track = (0 until source.trackCount).firstOrNull { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") } ?: throw IOException(unreadable)
+                source.selectTrack(track)
+                val format = source.getTrackFormat(track)
+                val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+                decoder.configure(format, null, null, 0)
+                decoder.start()
+                val info = MediaCodec.BufferInfo()
+                var over = false
+                while (true) {
+                    if (!over) decoder.dequeueInputBuffer(10_000).takeIf { it >= 0 }?.let { index ->
+                        val count = source.readSampleData(decoder.getInputBuffer(index)!!, 0)
+                        if (count < 0) { over = true; decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
+                        else { decoder.queueInputBuffer(index, 0, count, source.sampleTime, 0); source.advance() }
+                    }
+                    val index = decoder.dequeueOutputBuffer(info, 10_000)
+                    if (index < 0) continue
+                    val data = decoder.getOutputBuffer(index)!!.apply { position(info.offset); limit(info.offset + info.size) }
+                    val now = decoder.outputFormat
+                    val sound = mono(data, now.getInteger(MediaFormat.KEY_CHANNEL_COUNT), now.containsKey(MediaFormat.KEY_PCM_ENCODING) && now.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT)
+                    decoder.releaseOutputBuffer(index, false)
+                    if (sound.isNotEmpty()) use(AgentTape.convert(sound, now.getInteger(MediaFormat.KEY_SAMPLE_RATE)))
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                }
+            } finally {
+                codec?.let { runCatching { it.stop() }; it.release() }
+                source.release()
+            }
+        }
 
         fun mono(data: ByteBuffer, channels: Int, float: Boolean): ByteArray {
             data.order(ByteOrder.nativeOrder())

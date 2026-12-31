@@ -1,14 +1,18 @@
 package dev.k80.noir.dialer.ui
 
 import android.graphics.Bitmap
+import android.provider.CallLog
 import android.telecom.Call
 import android.telecom.CallAudioState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.TestPhoneApp
@@ -18,6 +22,8 @@ import dev.k80.noir.dialer.agent.Facts
 import dev.k80.noir.dialer.agent.Line
 import dev.k80.noir.dialer.agent.Role
 import dev.k80.noir.dialer.call.LiveCall
+import dev.k80.noir.dialer.data.LoggedCall
+import dev.k80.noir.dialer.data.Person
 import dev.k80.noir.dialer.data.Recording
 import dev.k80.noir.dialer.data.Settings
 import dev.k80.noir.dialer.data.Talk
@@ -61,6 +67,14 @@ class PagesTest {
         app.data.save(Recording(0, "x.m4a", "+15550100123", "Sam Example", true, now - 9_000_000, 65_000))
         app.data.save(Trust("+15550100123", setOf(Topic.OWN_TEXT, Topic.WHERE), "purple cheese", "At the lake until Sunday"))
         val lines = listOf(Line(false, "Hi, this is Robin, an AI assistant. Who is calling, please, and what is it about?", 0), Line(true, "Sam from the garage, it is about the car.", 0), Line(false, "One moment, I will see whether they are available.", 0))
+        val message = app.data.talks().first { it.ending == Ending.MESSAGE }.id
+        fun logged(id: Long, number: String, who: String, type: Int, ago: Long, seconds: Long = 0) = LoggedCall(id, number, who, type, now - ago, seconds, "") to who.ifEmpty { number }
+        val calls = listOf(
+            logged(1, "+15550100123", "", CallLog.Calls.MISSED_TYPE, 600_000).let { it.first.copy(agentEnding = Ending.MESSAGE, talkId = message) to "Sam, Garage" },
+            logged(2, "+15550100144", "Alex Example", CallLog.Calls.MISSED_TYPE, 1_900_000), logged(3, "+15550100144", "Alex Example", CallLog.Calls.OUTGOING_TYPE, 2_900_000, 312),
+            logged(4, "+12145550188", "", CallLog.Calls.INCOMING_TYPE, 90_000_000, 65), logged(5, "", "", CallLog.Calls.BLOCKED_TYPE, 95_000_000), logged(6, "+15550100190", "Dr. Robin Long-Example, Practice", CallLog.Calls.OUTGOING_TYPE, 400_000_000, 4_000),
+        )
+        val people = listOf("Alex Example", "Ada Sample", "Kim", "Robin Example", "Sam Example").mapIndexed { index, who -> Person(index.toLong(), "", who, "+1555010010$index", null, index < 3) }.sortedBy { it.name }
         var page by mutableStateOf("")
         compose.setContent {
             NoirTheme(Look.NEON) { Surface { key(page) {
@@ -70,6 +84,9 @@ class PagesTest {
                     "ringing" -> CallScreen(listOf(call(Call.STATE_RINGING)), null, quiet, agent(CallAgent.State()), true) {}
                     "spam" -> CallScreen(listOf(call(Call.STATE_RINGING, false, true)), null, quiet, agent(CallAgent.State(1, problem = "NOIR does not answer.")), true) {}
                     "active" -> CallScreen(listOf(call(Call.STATE_ACTIVE)), CallAudioState(false, CallAudioState.ROUTE_EARPIECE, CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER), CallRecorder.State(1, true), agent(CallAgent.State()), true) {}
+                    "waiting" -> CallScreen(listOf(call(Call.STATE_RINGING), call(Call.STATE_ACTIVE).copy(id = 2, name = "Robin Sample")), null, quiet, agent(CallAgent.State()), true) {}
+                    "rescue" -> CallScreen(listOf(call(Call.STATE_ACTIVE)), null, quiet, agent(CallAgent.State(1, CallAgent.Phase.ASKING_USER, waits = true)), true) {}
+                    "tones" -> CallScreen(listOf(call(Call.STATE_ACTIVE)), CallAudioState(false, CallAudioState.ROUTE_EARPIECE, CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER), quiet, agent(CallAgent.State()), true) {}
                     "agent" -> CallScreen(listOf(call(Call.STATE_ACTIVE)), null, quiet, agent(CallAgent.State(1, CallAgent.Phase.TALKING, lines.take(2))), true) {}
                     "asks" -> CallScreen(listOf(call(Call.STATE_ACTIVE)), null, quiet, agent(CallAgent.State(1, CallAgent.Phase.ASKING_USER, lines, Facts("Sam", "Garage", "Car"))), true) {}
                     "sheet" -> NumberSheet(app, "+15550100123", 1, {}) {}
@@ -77,14 +94,17 @@ class PagesTest {
                     "messages" -> MainScreen(app, 1, "", {}, 0, Look.NEON, {}, { true }, {}) {}
                     "keys" -> MainScreen(app, 0, "555010", {}, 0, Look.NEON, {}, { true }, {}) {}
                     "setup" -> MainScreen(app, 0, "", {}, 0, Look.NEON, {}, { false }, {}) {}
+                    "recents" -> Column { Recents(app, calls, {}) {} }
+                    "contacts" -> Column { ContactList(people, {}) {} }
                     "recordings" -> RecordingsPage(app, 1)
                     else -> SettingsPage(app, 1, Look.NEON, page) {}
                 }
             } } }
         }
         compose.mainClock.autoAdvance = false
-        for (each in only ?: listOf("ringing", "spam", "active", "agent", "asks", "messages", "keys", "setup", "recordings", "settings", "sheet") + Part.entries.map { it.name }) {
+        for (each in only ?: listOf("ringing", "spam", "active", "tones", "waiting", "rescue", "agent", "asks", "messages", "keys", "recents", "contacts", "setup", "recordings", "settings", "sheet") + Part.entries.map { it.name }) {
             page = each
+            if (each == "tones") { compose.mainClock.advanceTimeBy(250); compose.onNodeWithContentDescription("Keypad").performClick() }
             repeat(8) { compose.mainClock.advanceTimeBy(250); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(30) }
             val folder = System.getenv("NOIR_SHOTS") ?: continue
             compose.runOnUiThread {

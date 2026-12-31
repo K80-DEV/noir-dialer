@@ -46,6 +46,55 @@ class PhoneDataTest {
         assertTrue(data.uploads().isEmpty() && app.data.targets(vault).isEmpty())
     }
 
+    @Test fun aSealedRecordingIsReadableAndLeavesNoOpenCopy() {
+        val app = ApplicationProvider.getApplicationContext<PhoneApp>()
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val vault = Vault { key }
+        val folder = java.io.File(app.cacheDir, "vault_test").apply { mkdirs() }
+        val old = java.io.File(folder, "old.m4a").apply { writeText("said long ago"); setLastModified(System.currentTimeMillis() - 600_000) }
+        val running = java.io.File(folder, "running.m4a").apply { writeText("still written") }
+        assertEquals(1, AudioVault.migrateFolder(folder, vault))
+        assertTrue(AudioVault.isEncrypted(old) && !AudioVault.isEncrypted(running))
+        assertEquals("said long ago", AudioVault.openForUse(app, old, vault).readText())
+        assertEquals("said long ago", AudioVault.openForUse(app, old, vault).readText())
+        assertEquals(listOf("old.m4a"), java.io.File(app.cacheDir, "audio_tmp").list().orEmpty().toList())
+        assertEquals(running, AudioVault.openForUse(app, running, vault))
+        assertTrue(AudioVault.decryptFile(old, vault))
+        assertEquals("said long ago", old.readText())
+        assertEquals(setOf("old.m4a", "running.m4a"), folder.list().orEmpty().toSet())
+        val recordings = dev.k80.noir.dialer.record.Recordings(app)
+        val recording = Recording(0, "plain.m4a", "+15550100123", "Sam", true, 1, 2)
+        recordings.file(recording).apply { parentFile?.mkdirs(); writeText("plain") }
+        assertEquals("plain", recordings.read(recording) { it.readText() })
+        assertTrue(recordings.file(recording).isFile)
+    }
+
+    @Test fun aQuietCallOfTheAgentIsNoSuspect() {
+        dev.k80.noir.dialer.call.Calls.quietForAgent("+15550100123")
+        assertTrue(dev.k80.noir.dialer.call.Calls.wasQuietForAgent("+15550100123"))
+        assertTrue(!dev.k80.noir.dialer.call.Calls.wasQuietForAgent("+15550100123"))
+    }
+
+    @Test fun theNumbersAtTheTabsGoAwayOnceLooked() {
+        val seen = Seen(ApplicationProvider.getApplicationContext<PhoneApp>().settings)
+        val now = 1_000_000_000_000L
+        fun call(at: Long, type: Int = android.provider.CallLog.Calls.MISSED_TYPE) = LoggedCall(at, "+15550100123", "", type, at, 0, "")
+        val calls = listOf(call(now - 1_000), call(now - 2_000), call(now - 500, android.provider.CallLog.Calls.OUTGOING_TYPE), call(now - 90_000_000))
+        assertEquals(2, seen.missed(calls, now))
+        seen.sawCalls(emptyList())
+        assertEquals(2, seen.missed(calls, now))
+        seen.sawCalls(calls)
+        assertEquals(0, seen.missed(calls, now))
+        assertEquals(1, seen.missed(calls + call(now + 5), now + 10))
+        val unread = listOf(3L to 300L, 4L to 400L)
+        assertEquals(2, seen.messages(unread))
+        seen.sawMessages(unread)
+        assertEquals(0, seen.messages(unread))
+        // One whose call began before the user looked, and one that got the number of a deleted one.
+        assertEquals(1, seen.messages(unread + (5L to 350L)))
+        assertEquals(1, seen.messages(listOf(3L to 300L, 4L to 500L)))
+    }
+
     @Test fun theAgentOnlyReadsWithPermission() {
         val app = ApplicationProvider.getApplicationContext<PhoneApp>()
         val book = dev.k80.noir.dialer.agent.CallsBook(app)

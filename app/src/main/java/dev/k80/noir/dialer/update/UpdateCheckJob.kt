@@ -20,7 +20,7 @@ class UpdateCheckJob : JobService() {
             var retry = false
             try {
                 val release = withContext(Dispatchers.IO) { DialerUpdates.check(DialerUpdates.includePrereleases(this@UpdateCheckJob)) }
-                if (release != null && DialerUpdates.enabled(this@UpdateCheckJob)) {
+                if (release != null && DialerUpdates.enabled(this@UpdateCheckJob) && release.tag != DialerUpdates.skippedTag(this@UpdateCheckJob)) {
                     notifyUpdate(release.tag)
                 } else if (release == null) {
                     withContext(Dispatchers.IO) { DialerUpdates.cleanReady(this@UpdateCheckJob) }

@@ -39,6 +39,7 @@ open class PhoneApp : Application() {
     val uploads by lazy { Uploads(this) }
     val carrier by lazy { CarrierVoicemail(this) }
     val agent by lazy { CallAgent(this) }
+    val musicHold by lazy { dev.k80.noir.dialer.agent.MusicHold(this) }
     val notifier by lazy { CallNotifier(this) }
 
     override fun onCreate() {

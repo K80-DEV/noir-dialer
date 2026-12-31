@@ -55,7 +55,7 @@ internal fun PrivacyGate(
             Text(stringResource(R.string.privacy_locked_text, title), style = MaterialTheme.typography.bodyMedium)
             Button(onClick = {
                 val intent = keyguard?.createConfirmDeviceCredentialIntent(title, null)
-                if (intent == null) unlocked = true else runCatching { launcher.launch(intent) }.onFailure { unlocked = true }
+                if (intent == null) unlocked = true else runCatching { launcher.launch(intent) }
             }) {
                 Text(stringResource(R.string.privacy_unlock))
             }

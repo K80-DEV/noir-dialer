@@ -44,8 +44,7 @@ object AudioVault {
                     }
                 }
             }
-            if (temp.renameTo(file)) return true
-            file.delete()
+            // Replaces the old one in a single step. If that fails, the old one is still there.
             return temp.renameTo(file)
         } finally {
             if (temp.exists()) temp.delete()
@@ -58,8 +57,7 @@ object AudioVault {
         val temp = File(file.parentFile, file.name + ".dec.part")
         try {
             temp.outputStream().buffered().use { out -> decryptToStream(file, out, vault) }
-            if (temp.renameTo(file)) return true
-            file.delete()
+            // Replaces the old one in a single step. If that fails, the old one is still there.
             return temp.renameTo(file)
         } finally {
             if (temp.exists()) temp.delete()
@@ -90,14 +88,20 @@ object AudioVault {
         if (!isEncrypted(file)) return file
         val dir = File(context.cacheDir, "audio_tmp").apply { mkdirs() }
         val target = File(dir, file.name)
-        target.outputStream().buffered().use { out -> decryptToStream(file, out, vault) }
+        // Somebody may still listen to the last copy, so it is replaced and never written over.
+        val part = File.createTempFile("open", ".part", dir)
+        try {
+            part.outputStream().buffered().use { out -> decryptToStream(file, out, vault) }
+            if (!part.renameTo(target)) throw java.io.IOException(file.name)
+        } finally { part.delete() }
         return target
     }
 
+    /** What was written a moment ago may be the sound of a call that still goes on. It gets its turn at the next start. */
     fun migrateFolder(folder: File, vault: Vault): Int {
         var count = 0
         for (file in folder.listFiles().orEmpty()) {
-            if (file.isFile && !file.name.endsWith(".part") && runCatching { encryptFile(file, vault) }.getOrDefault(false)) {
+            if (file.isFile && !file.name.endsWith(".part") && System.currentTimeMillis() - file.lastModified() > 120_000 && runCatching { encryptFile(file, vault) }.getOrDefault(false)) {
                 count++
             }
         }

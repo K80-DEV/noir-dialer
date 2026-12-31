@@ -50,18 +50,20 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
         val open = PendingIntent.getActivity(context, 0, CallActivity.intent(context), PendingIntent.FLAG_IMMUTABLE)
         val title = call.name.ifEmpty { context.getString(R.string.hidden_number) }
         val waiting = call.ringing && Calls.all.value.any { it.id != call.id && it.state == Call.STATE_ACTIVE }
+        val quiet = call.ringing && call.forAgent
         // During another call Android plays its own soft tone.
         val simLabel = runCatching { Dialer(context).labelFor(call.call.details?.accountHandle, onlyWhenMultiple = true) }.getOrNull()
-        val stateText = context.getString(if (call.ringing) R.string.incoming_call else R.string.ongoing_call)
+        val stateText = context.getString(if (quiet) R.string.agent_prepares else if (call.ringing) R.string.incoming_call else R.string.ongoing_call)
         val contentText = if (simLabel.isNullOrBlank()) stateText else "$stateText · $simLabel"
-        val notice = Notification.Builder(context, if (!call.ringing || waiting) ONGOING else if (call.silent) SILENT else RINGING)
+        val notice = Notification.Builder(context, if (!call.ringing || waiting || quiet) ONGOING else if (call.silent || call.always) SILENT else RINGING)
             .setSmallIcon(R.drawable.ic_call).setContentTitle(title).setContentText(contentText)
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setVisibility(Notification.VISIBILITY_PUBLIC)
         // Android refuses its own look for calls without this, also for a call that goes on. The quiet channel keeps that one from opening by itself.
-        notice.setFullScreenIntent(open, call.ringing && !call.silent)
-        if (!call.ringing) notice.setOnlyAlertOnce(true)
+        if (!quiet) notice.setFullScreenIntent(open, call.ringing && !call.silent)
+        if (!call.ringing || quiet) notice.setOnlyAlertOnce(true)
         val person = Person.Builder().setName(title).setImportant(true).build()
-        if (Build.VERSION.SDK_INT >= 31) {
+        // The look for calls would open by itself, so the agent's call gets a plain line with the same buttons.
+        if (Build.VERSION.SDK_INT >= 31 && !quiet) {
             notice.style = if (call.ringing) Notification.CallStyle.forIncomingCall(person, act(call, DECLINE), PendingIntent.getActivity(context, call.id, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE))
             else Notification.CallStyle.forOngoingCall(person, act(call, DECLINE))
         } else {
@@ -83,7 +85,7 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
         fun send() {
             val made = notice.build()
             // Rings until somebody answers, not only once.
-            if (call.ringing && !call.silent) made.flags = made.flags or Notification.FLAG_INSISTENT
+            if (call.ringing && !call.silent && !call.always) made.flags = made.flags or Notification.FLAG_INSISTENT
             send(call.id, made)
         }
         try {
@@ -95,11 +97,13 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
     }
 
     /** The agent has found out who it is and asks the user to the phone. */
-    fun agentAsks(call: LiveCall, who: String) {
+    fun agentAsks(call: LiveCall, waits: Boolean, who: String) {
+        // A new one, because this has to be noticed.
+        gone(call.id)
         val open = PendingIntent.getActivity(context, 0, CallActivity.intent(context), PendingIntent.FLAG_IMMUTABLE)
         val take = PendingIntent.getActivity(context, call.id + 1000, CallActivity.intent(context, call.id), PendingIntent.FLAG_IMMUTABLE)
         manager.notify("call", call.id, Notification.Builder(context, SILENT).setSmallIcon(R.drawable.ic_call).setContentTitle(context.getString(R.string.agent_asks, who.ifEmpty { call.name.ifEmpty { context.getString(R.string.hidden_number) } }))
-            .setContentText(context.getString(R.string.agent_asks_text)).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setFullScreenIntent(open, true)
+            .setContentText(context.getString(if (waits) R.string.agent_waits_text else R.string.agent_asks_text)).setCategory(Notification.CATEGORY_CALL).setOngoing(true).setContentIntent(open).setFullScreenIntent(open, true)
             .addAction(Notification.Action.Builder(null, context.getString(R.string.answer), take).build())
             .addAction(Notification.Action.Builder(null, context.getString(R.string.hang_up), act(call, DECLINE)).build())
             .build())
@@ -155,6 +159,9 @@ class CallNotifier(private val context: Context, send: ((Int, Notification) -> U
         }
         runCatching { manager.notify("missed", key, builder.build()) }
     }
+
+    /** The user has looked at the list, so the notices of what is in it are done as well. [tag] is "missed" or "message". */
+    fun seen(tag: String) = runCatching { manager.activeNotifications.filter { it.tag == tag }.forEach { manager.cancel(it.tag, it.id) } }
 
     private fun act(call: LiveCall, what: String) = PendingIntent.getBroadcast(
         context, call.id, Intent(context, CallReceiver::class.java).setAction(what).putExtra(CallActivity.CALL, call.id), PendingIntent.FLAG_IMMUTABLE,

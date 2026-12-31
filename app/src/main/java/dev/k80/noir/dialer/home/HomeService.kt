@@ -151,7 +151,7 @@ class Pages(private val context: Context) : HomePages {
 
     override fun asset(name: String) = runCatching { context.assets.open("home/$name").use { it.readBytes() } }.getOrNull()
 
-    override fun sound(id: Long) = app.data.recordings().firstOrNull { it.id == id }?.let { Recordings(context).file(it).takeIf { file -> file.isFile }?.let { file -> file to Uploads.name(it, ZoneId.systemDefault()) } }
+    override fun sound(id: Long) = app.data.recordings().firstOrNull { it.id == id }?.let { Recordings(context).run { if (file(it).isFile) runCatching { readable(it) }.getOrNull() else null }?.let { file -> file to Uploads.name(it, ZoneId.systemDefault()) } }
 
     override fun read(path: String, query: Map<String, String>): Any? = when (path) {
         "about" -> JSONObject().put("act", app.settings.on(Settings.HOME_ACT)).put("words", JSONObject(WORDS.associate { (key, text) -> key to context.getString(text) }))

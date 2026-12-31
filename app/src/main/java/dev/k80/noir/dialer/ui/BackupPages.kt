@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
@@ -89,6 +91,35 @@ private fun BackupPartBody(app: PhoneApp) {
             words.getString(R.string.restore_done, count.entries, count.calls, count.recordings)
         }
     }
+    Hint(stringResource(R.string.backup_text))
+    for (second in listOf(false, true)) OutlinedTextField(if (second) again else password, { if (second) again = it else password = it }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(stringResource(if (second) R.string.password_again else R.string.field_password)) }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
+    Hint(stringResource(R.string.password_text))
+    Row(R.string.backup_sounds, sounds) { sounds = it }
+    Button({ save.launch("NOIR-Dialer-${LocalDate.now()}.noirdialer") }, enabled = !busy && password.length >= 8 && password == again) { Text(stringResource(R.string.backup_save)) }
+    OutlinedButton({ load.launch(arrayOf("*/*")) }, enabled = !busy && password.isNotEmpty()) { Text(stringResource(R.string.backup_load)) }
+    androidx.compose.material3.TextButton(onClick = { warnPlain = true }, enabled = !busy) { Text(stringResource(R.string.backup_save_plain)) }
+    if (warnPlain) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { warnPlain = false },
+        title = { Text(stringResource(R.string.backup_plain_title)) },
+        text = { Text(stringResource(R.string.backup_plain_warning)) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                warnPlain = false
+                savePlain.launch("NOIR-Dialer-${LocalDate.now()}-UNENCRYPTED.zip")
+            }) { Text(stringResource(R.string.backup_plain_confirm)) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { warnPlain = false }) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+    if (busy) Text(stringResource(R.string.please_wait))
+    if (result.isNotEmpty()) Text(result, color = if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+    // Android's own contacts app asks where they shall go.
+    contacts?.let { file ->
+        Button({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(context, context.packageName + ".files", file), "text/x-vcard").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { result = it.message.orEmpty(); good = false } }) { Text(stringResource(R.string.contacts_import)) }
+    }
+    Title(R.string.section_protection)
     var encryptFields by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.ENCRYPT_FIELDS, true)) }
     var pqSftp by remember { mutableStateOf(app.settings.on(dev.k80.noir.dialer.data.Settings.PQ_SFTP_KEX, true)) }
     Row(R.string.encrypt_fields_on, encryptFields) { on ->
@@ -120,39 +151,11 @@ private fun BackupPartBody(app: PhoneApp) {
         app.settings.set(dev.k80.noir.dialer.data.Settings.PRIVACY_LOCK, on)
     }
     Hint(stringResource(R.string.privacy_lock_help))
-    Hint(stringResource(R.string.backup_text))
-    for (second in listOf(false, true)) OutlinedTextField(if (second) again else password, { if (second) again = it else password = it }, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(stringResource(if (second) R.string.password_again else R.string.field_password)) }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
-    Hint(stringResource(R.string.password_text))
-    Row(R.string.backup_sounds, sounds) { sounds = it }
-    Button({ save.launch("NOIR-Dialer-${LocalDate.now()}.noirdialer") }, enabled = !busy && password.length >= 8 && password == again) { Text(stringResource(R.string.backup_save)) }
-    OutlinedButton({ load.launch(arrayOf("*/*")) }, enabled = !busy && password.isNotEmpty()) { Text(stringResource(R.string.backup_load)) }
-    androidx.compose.material3.TextButton(onClick = { warnPlain = true }, enabled = !busy) { Text(stringResource(R.string.backup_save_plain)) }
-    if (warnPlain) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { warnPlain = false },
-        title = { Text(stringResource(R.string.backup_plain_title)) },
-        text = { Text(stringResource(R.string.backup_plain_warning)) },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
-                warnPlain = false
-                savePlain.launch("NOIR-Dialer-${LocalDate.now()}-UNENCRYPTED.zip")
-            }) { Text(stringResource(R.string.backup_plain_confirm)) }
-        },
-        dismissButton = {
-            androidx.compose.material3.TextButton(onClick = { warnPlain = false }) { Text(stringResource(R.string.cancel)) }
-        },
-    )
-    if (busy) Text(stringResource(R.string.please_wait))
-    if (result.isNotEmpty()) Text(result, color = if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-    // Android's own contacts app asks where they shall go.
-    contacts?.let { file ->
-        Button({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(context, context.packageName + ".files", file), "text/x-vcard").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure { result = it.message.orEmpty(); good = false } }) { Text(stringResource(R.string.contacts_import)) }
-    }
 }
 
 @Composable
 private fun Row(text: Int, on: Boolean, change: (Boolean) -> Unit) = androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-    Text(stringResource(text), Modifier.weight(1f))
+    Text(stringResource(text), Modifier.weight(1f).padding(end = 12.dp))
     androidx.compose.material3.Switch(on, change)
 }
 

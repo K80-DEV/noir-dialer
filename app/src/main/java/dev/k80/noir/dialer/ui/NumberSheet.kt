@@ -23,14 +23,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.k80.noir.dialer.PhoneApp
 import dev.k80.noir.dialer.R
 import dev.k80.noir.dialer.call.Dialer
 import dev.k80.noir.dialer.call.Reminders
+import dev.k80.noir.dialer.data.CallLogs
+import dev.k80.noir.dialer.data.LoggedCall
 import dev.k80.noir.dialer.data.Note
 import dev.k80.noir.dialer.data.Settings
+import dev.k80.noir.dialer.rules.AreaCodes
 import dev.k80.noir.dialer.rules.BlockEntry
 import dev.k80.noir.dialer.rules.Numbers
 import java.time.LocalDate
@@ -61,8 +65,15 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(close, sheetState = sheetState) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), Arrangement.spacedBy(12.dp)) {
-            Text(contact ?: tag.ifEmpty { number }, style = MaterialTheme.typography.titleLarge)
-            if (contact != null || tag.isNotEmpty()) Text(number, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val named = contact ?: tag.ifEmpty { null }
+            val photo by loaded<String?>(null, number) { app.people.photo(number) }
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                Avatar(named.orEmpty(), photo, 80.dp)
+                Text(named ?: pretty(number), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                val area = remember(number) { AreaCodes.lookup(number) }
+                val below = listOfNotNull(pretty(number).takeIf { named != null }, area).joinToString(" · ")
+                if (below.isNotEmpty()) Text(below, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
             // Action tiles row
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -83,7 +94,7 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                     close()
                 }
                 ActionTile(
-                    icon = R.drawable.ic_keys,
+                    icon = R.drawable.ic_copy,
                     label = stringResource(R.string.copy),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -92,8 +103,8 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                     Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
                 }
                 ActionTile(
-                    icon = R.drawable.ic_recent,
-                    label = stringResource(R.string.remind_me),
+                    icon = R.drawable.ic_alarm,
+                    label = stringResource(R.string.remind),
                     modifier = Modifier.weight(1f),
                 ) {
                     val today = LocalDate.now()
@@ -107,6 +118,8 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                     }, today.year, today.monthValue - 1, today.dayOfMonth).show()
                 }
             }
+
+            HistoryPart(app, number, change)
 
             // Secondary tiles/actions row
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,29 +144,34 @@ fun NumberSheet(app: PhoneApp, number: String, change: Int, call: (String) -> Un
                         }
                     }
                 }
-                OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }) {
-                    Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock))
-                }
             }
 
-            if (contact == null) {
-                OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.label)) }, supportingText = { Text(stringResource(R.string.label_text)) }, singleLine = true)
-                if (label != tag) TextButton({ val name = label; work { app.data.tag(number, name) } }) { Text(stringResource(R.string.save)) }
-            }
-            PicturePart(app, number)
-            if (app.settings.on(Settings.AGENT_ON)) TrustPart(app, number, change)
+            Title(R.string.notes_title)
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.note_or_reminder)) })
-            if (text.isNotBlank()) TextButton({ val words = text.trim(); text = ""; work { app.data.save(Note(0, number, words, System.currentTimeMillis())) } }) { Text(stringResource(R.string.save_note)) }
+            if (text.isNotBlank()) Button({ val words = text.trim(); text = ""; work { app.data.save(Note(0, number, words, System.currentTimeMillis())) } }) { Text(stringResource(R.string.save_note)) }
             for (item in reminders) Entry("⏰ " + DateUtils.formatDateTime(context, item.at, WHEN), item.text) { work { Reminders(context).remove(item.id) } }
             for (note in notes) Entry(DateUtils.formatDateTime(context, note.at, WHEN), note.text) { work { app.data.removeNote(note.id) } }
+
+            Title(R.string.person_settings)
+            if (contact == null) {
+                OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.label)) }, supportingText = { Text(stringResource(R.string.label_text)) }, singleLine = true,
+                    trailingIcon = if (label == tag) null else ({ TextButton({ val name = label; work { app.data.tag(number, name) } }) { Text(stringResource(R.string.save)) } }))
+            }
+            PicturePart(app, number)
+            AlwaysPart(app, number)
+            if (app.settings.on(Settings.AGENT_ON)) TrustPart(app, number, change)
+            OutlinedButton({ work { if (blocks.isEmpty()) app.data.block(BlockEntry(number)) else blocks.forEach { app.data.unblock(it.first) } } }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Icon(painterResource(R.drawable.ic_blocked), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                Text(stringResource(if (blocks.isEmpty()) R.string.block else R.string.unblock), Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
 
 @Composable
 private fun ActionTile(icon: Int, label: String, modifier: Modifier = Modifier, emphasized: Boolean = false, onClick: () -> Unit) {
-    val bg = if (emphasized) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val bg = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background
+    val fg = if (emphasized) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     Surface(
         modifier = modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
         color = bg,
@@ -168,6 +186,58 @@ private fun ActionTile(icon: Int, label: String, modifier: Modifier = Modifier, 
             Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(20.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** All calls with this number. A few of them at first, so that the rest of the page stays in reach. */
+@Composable
+private fun HistoryPart(app: PhoneApp, number: String, change: Int) {
+    val context = LocalContext.current
+    val calls by loaded<List<LoggedCall>?>(null, number, change) { CallLogs(context).with(number, app.data) }
+    val sims = remember { Dialer(context).simLabels(onlyWhenMultiple = true) }
+    var most by rememberSaveable(number) { mutableIntStateOf(FEW) }
+    val rows = calls ?: return
+    Title(R.string.call_history)
+    if (rows.isEmpty()) Text(stringResource(R.string.no_calls), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            for (item in rows.take(most)) key(item.id) {
+                val said by loaded("", item.talkId, change) { words(app, item) }
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.padding(top = 3.dp)) { KindIcon(item) }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                        Text(kindOf(item), color = if (isMissed(item)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            listOfNotNull(DateUtils.formatDateTime(context, item.at, WHEN), duration(item.seconds).takeIf { item.seconds > 0 }, sims[item.account]).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (said.isNotEmpty()) Text(said, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+    if (rows.size > most) TextButton({ most += MORE }) { Text(stringResource(R.string.call_history_more, rows.size - most)) }
+}
+
+private const val FEW = 5
+private const val MORE = 50
+
+/** For people who have to get through, also at night. */
+@Composable
+private fun AlwaysPart(app: PhoneApp, number: String) {
+    fun saved() = app.settings.list(Settings.RING_ALWAYS)
+    var on by remember(number) { mutableStateOf(saved().any { Numbers.relaxed(it, number) }) }
+    Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.ring_always))
+            Text(stringResource(R.string.ring_always_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(on, {
+            on = it
+            val others = saved().filterNot { other -> Numbers.relaxed(other, number) }
+            app.settings.set(Settings.RING_ALWAYS, if (it) others + Numbers.clean(number) else others)
+        })
     }
 }
 

@@ -33,14 +33,22 @@ class NoirLink(private val context: Context) : AppLink<INoirTalk>(context, listO
     suspend fun ask(talk: INoirTalk, rules: String, question: String): String = words(wait { talk.ask(rules, question) })
 
     /** The voice as it is made, and a way to learn afterwards what went wrong. */
-    class Voice(val sound: InputStream) { @Volatile var problem = "" }
+    class Voice(val sound: InputStream) {
+        @Volatile var problem = ""
+        internal var maker: Thread? = null
+        /** The sound can end before it is known whether all of it was made. */
+        fun complete(): Boolean { maker?.join(3_000); return maker?.isAlive != true && problem.isEmpty() }
+    }
 
     fun say(talk: INoirTalk, text: String): Voice {
         val (from, to) = ParcelFileDescriptor.createPipe()
         return Voice(ParcelFileDescriptor.AutoCloseInputStream(from)).also { voice ->
-            thread(name = "voice") { voice.problem = runCatching { to.use { talk.say(text, it) } }.getOrElse { it.message ?: "?" } }
+            voice.maker = thread(name = "voice") { voice.problem = runCatching { to.use { talk.say(text, it) } }.getOrElse { it.message ?: "?" } }
         }
     }
+
+    /** The whole sound at once, or null. For sentences that are kept for the next call. */
+    suspend fun made(talk: INoirTalk, text: String): ByteArray? = wait { say(talk, text).let { voice -> voice.sound.use { it.readBytes() }.takeIf { voice.complete() } } }
 
     private fun words(answer: Bundle): String {
         answer.getString("problem")?.let { throw IOException(it) }

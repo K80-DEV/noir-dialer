@@ -53,6 +53,96 @@ class AgentTest {
         assertEquals(Ending.NOT_ME, AgentTalk(Fake("Quick Collection here"), again, phrases, setting, toldBefore = listOf("Quick Collections")).run().ending)
     }
 
+    @Test fun whoWaitsForTheUserHearsThatItStillRings() = runTest {
+        val connect = """{"say": "I will see.", "next": "connect", "name": "Sam"}"""
+        class Slow(val rings: Long) : Wire {
+            val said = ArrayList<String>()
+            private val words = ArrayDeque(listOf("Sam here"))
+            override suspend fun hear(millis: Long) = words.removeFirstOrNull()
+            override suspend fun say(text: String) { said += text }
+            override suspend fun fetch(facts: Facts): Boolean { delay(rings); return true }
+        }
+        val still = phrases.copy(stillTrying = "Still trying.")
+        for ((rings, heard) in listOf(5_000L to false, 20_000L to true)) {
+            val wire = Slow(rings)
+            assertEquals(Ending.TAKEN, AgentTalk(wire, answers(connect), still, setting, stillAfter = 12_500).run().ending)
+            assertEquals(heard, "Still trying." in wire.said)
+        }
+        // No voice at that moment does not end the call.
+        val broken = object : Wire {
+            override suspend fun hear(millis: Long) = "Sam here"
+            override suspend fun say(text: String) { if (text == "Still trying.") throw java.io.IOException("No voice") }
+            override suspend fun fetch(facts: Facts): Boolean { delay(20_000); return true }
+        }
+        assertEquals(Ending.TAKEN, AgentTalk(broken, answers(connect), still, setting, stillAfter = 12_500).run().ending)
+    }
+
+    @Test fun aSoftSoundIsHeardWhileTheAgentThinks() = runTest {
+        class Sounds : Wire {
+            val said = ArrayList<String>()
+            var played = 0
+            private val words = ArrayDeque(listOf("Hi"))
+            override suspend fun hear(millis: Long) = words.removeFirstOrNull()
+            override suspend fun say(text: String) { said += text }
+            override suspend fun play(sound: WaitSound) { played++; if (played == 2) throw java.io.IOException("No line") }
+            override suspend fun fetch(facts: Facts) = false
+        }
+        for ((sound, times) in listOf(WaitSound.CHIME to 2, WaitSound.NOTHING to 0)) {
+            val wire = Sounds()
+            AgentTalk(wire, { _, _ -> delay(13_000); """{"say": "Bye", "next": "goodbye", "reason": "x"}""" }, phrases, setting, whileThinking = sound, quietMillis = 8_000).run()
+            assertEquals(listOf("Hello. Recorded.", "Bye"), wire.said)
+            assertEquals(times, wire.played)
+        }
+        // A quick answer comes after plain silence.
+        val quick = Sounds()
+        AgentTalk(quick, { _, _ -> delay(6_000); """{"say": "Bye", "next": "goodbye", "reason": "x"}""" }, phrases, setting, whileThinking = WaitSound.CHIME, quietMillis = 8_000).run()
+        assertEquals(0, quick.played)
+        // Quiet, short, and without a click at either end.
+        for (sound in WaitSound.entries.filter { it.isSound && it != WaitSound.OWN }) {
+            val bytes = sound.sound()
+            val values = (0 until bytes.size / 2).map { ((bytes[2 * it + 1].toInt() shl 8) or (bytes[2 * it].toInt() and 0xFF)) }
+            assertTrue(values.maxOf { kotlin.math.abs(it) } in 1_000..6_000)
+            assertTrue(values.size < 2 * WaitSound.RATE && kotlin.math.abs(values.first()) < 50 && kotlin.math.abs(values.last()) < 200)
+        }
+    }
+
+    @Test fun anAnswerEndsALongSound() = runTest {
+        var ended = 0L
+        val wire = object : Wire {
+            private val words = ArrayDeque(listOf("Hi"))
+            override suspend fun hear(millis: Long) = words.removeFirstOrNull()
+            override suspend fun say(text: String) { if (text == "Bye") ended = testScheduler.currentTime }
+            override suspend fun play(sound: WaitSound) = delay(60_000)
+            override suspend fun fetch(facts: Facts) = false
+        }
+        AgentTalk(wire, { _, _ -> delay(10_000); """{"say": "Bye", "next": "goodbye", "reason": "x"}""" }, phrases, setting, whileThinking = WaitSound.OWN, quietMillis = 8_000).run()
+        assertEquals(10_000, ended)
+    }
+
+    @Test fun theUsersOwnSoundIsShortAndQuiet() {
+        val loud = ByteArray(20 * WaitSound.RATE * 2) { if (it < 4_000) 0 else if (it % 2 == 1) 0x7F else 0 }
+        val made = OwnSound.quiet(loud)
+        assertTrue(made.size in WaitSound.RATE * 2..OwnSound.MOST_SECONDS * WaitSound.RATE * 2)
+        assertTrue((0 until made.size / 2).maxOf { kotlin.math.abs((made[2 * it + 1].toInt() shl 8) or (made[2 * it].toInt() and 0xFF)) } < 6_000)
+        assertEquals(0, OwnSound.quiet(ByteArray(1_000)).size)
+    }
+
+    @Test fun onlyFixedSentencesAreKept() {
+        val folder = java.nio.file.Files.createTempDirectory("voice").toFile()
+        try {
+            val cache = VoiceCache(folder, phrases.fixed())
+            assertNull(cache.open(phrases.opening()))
+            cache.keep(phrases.opening(), byteArrayOf(1, 2, 3, 4, 5, 6))
+            cache.keep("Sam, the car is ready.", byteArrayOf(1, 2, 3, 4, 5, 6))
+            cache.keep("Bye.", byteArrayOf(1, 2))
+            assertEquals(1, folder.listFiles()!!.size)
+            val next = VoiceCache(folder, phrases.fixed())
+            assertEquals(6, next.open("Hello. Recorded.")!!.readBytes().size)
+            assertNull(next.open("Sam, the car is ready."))
+            assertEquals(listOf("Hello. Recorded."), next.used)
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun theUserIsFetchedOnce() = runTest {
         val connect = """{"say": "I will see.", "next": "connect", "name": "Sam", "reason": "Car"}"""
         val wire = Fake("Sam here", takes = true)

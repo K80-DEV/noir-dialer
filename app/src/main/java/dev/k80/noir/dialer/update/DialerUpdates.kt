@@ -295,6 +295,7 @@ internal object DialerUpdates {
             return file
         } finally {
             partial.delete()
+            _progress.value = DownloadProgress()
         }
     }
 
@@ -329,25 +330,29 @@ internal object DialerUpdates {
         val sha256 = release.helperSha256 ?: return false
         val link = HelperLink(context)
         if (link.trouble() != null) return false
-        val helper = link.connect(5_000) ?: return false
-        val version = withContext(Dispatchers.IO) { link.ask(3) { helper.version() } } ?: return false
-        if (version < 5) return false
-        val answer = withContext(Dispatchers.IO) {
-            link.ask(210) {
-                ParcelFileDescriptor.open(helperFile, ParcelFileDescriptor.MODE_READ_ONLY).use { apk ->
-                    helper.installUpdate(apk, sha256, helperVersion)
+        try {
+            val helper = link.connect(5_000) ?: return false
+            val version = withContext(Dispatchers.IO) { link.ask(3) { helper.version() } } ?: return false
+            if (version < 5) return false
+            val answer = withContext(Dispatchers.IO) {
+                link.ask(210) {
+                    ParcelFileDescriptor.open(helperFile, ParcelFileDescriptor.MODE_READ_ONLY).use { apk ->
+                        helper.installUpdate(apk, sha256, helperVersion)
+                    }
                 }
             }
-        }
-        // A spoken refusal is final. Silence means the helper died mid-install, so the version decides.
-        if (answer != null && answer.isNotEmpty()) return false
-        return withContext(Dispatchers.IO) {
-            val deadline = System.currentTimeMillis() + 60_000
-            while (System.currentTimeMillis() < deadline) {
-                if (installedHelperCode(context) >= helperVersion) return@withContext true
-                Thread.sleep(1_000)
+            // A spoken refusal is final. Silence means the helper died mid-install, so the version decides.
+            if (answer != null && answer.isNotEmpty()) return false
+            return withContext(Dispatchers.IO) {
+                val deadline = System.currentTimeMillis() + 60_000
+                while (System.currentTimeMillis() < deadline) {
+                    if (installedHelperCode(context) >= helperVersion) return@withContext true
+                    Thread.sleep(1_000)
+                }
+                false
             }
-            false
+        } finally {
+            link.release()
         }
     }
 

@@ -17,6 +17,8 @@ If the helper is missing, old or does not answer, a call simply goes on.
 
 - Calls with one or two SIMs, chosen for each call or by number. Calling again while a line is busy. Pictures, video and spoken names while it rings. Notes, labels and reminders.
 - An agent that answers before it rings, when you do not pick up, or when you hand it a call. You read along and take over whenever you like. It needs NOIR 0.9.2.6 or newer, which lends its speech recognition, model and voice.
+- While the agent thinks, the caller hears a soft sound, pages of a book, a file of your own, a sentence or nothing, and you choose after how many seconds.
+- People who always ring, even while the phone is on silent or vibrate.
 - Recording, by itself or by hand, also of calls in other apps. Written down if you want.
 - Blocking: your list, times, hidden numbers, lists from the internet, and callers who use a new number each time.
 - Copies of recordings to a folder, WebDAV, FTP, SFTP, mail, a webhook, Dropbox, Google Drive, OneDrive or Box.

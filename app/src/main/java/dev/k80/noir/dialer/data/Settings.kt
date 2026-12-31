@@ -26,7 +26,7 @@ class Settings(context: Context) {
     fun orderedList(key: String): List<String> = text(key).split('\n').map { it.trim() }.filter { it.isNotEmpty() }
     fun setOrderedList(key: String, value: List<String>) = set(key, value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n"))
 
-    fun blocking(data: PhoneData) = BlockSettings(data.blocks().map { it.second }, data.allowed(), on(BLOCK_HIDDEN), on(BLOCK_UNKNOWN), on(BLOCK_SPAM))
+    fun blocking(data: PhoneData) = BlockSettings(data.blocks().map { it.second }, data.allowed() + list(RING_ALWAYS), on(BLOCK_HIDDEN), on(BLOCK_UNKNOWN), on(BLOCK_SPAM))
 
     fun suspects() = SuspectSettings(on(NEIGHBOURS), on(WAVES), on(TWICE), list(OWN_NUMBERS))
 
@@ -61,7 +61,7 @@ class Settings(context: Context) {
 
     companion object {
         /** What only means something on this phone and now, or what a file must not decide. */
-        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS, DEFAULT_SIM, SIM_ORDER, ENCRYPT_FIELDS, ENCRYPT_RECORDINGS, PQ_SFTP_KEX, PRIVACY_LOCK)
+        private val OWN = setOf("redial_number", "redial_tries", HOME_ON, HOME_ACT, "agent_agreed", AGENT_READS, DEFAULT_SIM, SIM_ORDER, ENCRYPT_FIELDS, ENCRYPT_RECORDINGS, PQ_SFTP_KEX, PRIVACY_LOCK, Seen.CALLS, Seen.MESSAGES)
         const val HOME_ON = "home_on"
         const val HOME_ACT = "home_act"
         const val BLOCK_HIDDEN = "block_hidden"
@@ -90,6 +90,10 @@ class Settings(context: Context) {
         const val AGENT_AGREED = "agent_agreed"
         /** How long a caller may pause before the agent answers, in milliseconds. */
         const val AGENT_PAUSE = "agent_pause"
+        /** How long the phone rings when the agent has a caller for the user, in seconds. */
+        const val AGENT_RING = "agent_ring"
+        /** Numbers that ring even if the phone is on silent. */
+        const val RING_ALWAYS = "ring_always"
         const val AGENT_MUTE = "agent_mute"
         const val AGENT_TAPE = "agent_tape"
         const val AGENT_TELL_TAPE = "agent_tell_tape"
@@ -99,6 +103,12 @@ class Settings(context: Context) {
         const val AGENT_PROMPT = "agent_prompt"
         const val AGENT_CALL_BACK = "agent_call_back"
         const val AGENT_WHERE = "agent_where"
+        /** What callers hear while the agent thinks. */
+        const val AGENT_WAIT = "agent_wait"
+        /** After how many seconds of silence. */
+        const val AGENT_WAIT_AFTER = "agent_wait_after"
+        const val AGENT_WAIT_NAME = "agent_wait_name"
+        const val SAY_MOMENT = "say_moment"
         const val SAY_SCREEN = "say_screen"
         const val SAY_VOICEMAIL = "say_voicemail"
         const val SAY_HANDED = "say_handed"
@@ -116,6 +126,9 @@ class Settings(context: Context) {
         const val SYNC_GOOGLE_CONTACTS = "sync_google_contacts"
         const val LAST_CONTACTS_SYNC = "last_contacts_sync"
         const val HOLD_MUSIC_NAME = "hold_music_name"
+        const val HOLD_OPEN = "hold_open"
+        /** If the agent cannot speak, its callers wait with music while the phone rings. */
+        const val AGENT_RESCUE = "agent_rescue"
         const val HOLD_MUSIC_ON_HOLD = "hold_music_on_hold"
         const val SPEED_DIAL_PREFIX = "speed_dial_"
         const val DECLINE_REPLIES = "decline_replies"

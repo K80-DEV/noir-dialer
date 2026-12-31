@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,21 +54,25 @@ private fun RecordingsPageBody(app: PhoneApp, change: Int) {
             message = if (count == 0) none else some.format(count)
         }
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
-            Column(Modifier.padding(12.dp)) {
-                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.search)) }, singleLine = true)
-                TextButton({ folder.launch(null) }) { Text(stringResource(R.string.import_recordings)) }
-                if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (rows.isEmpty()) Text(stringResource(R.string.no_recordings), Modifier.padding(top = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            if (rows.isNotEmpty()) SearchBox(search, R.string.search_recordings) { search = it }
+            else Nothing(R.drawable.ic_record, R.string.no_recordings)
+            TextButton({ folder.launch(null) }, Modifier.padding(horizontal = 12.dp)) { Text(stringResource(R.string.import_recordings)) }
+            if (message.isNotEmpty()) Text(message, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(found, { it.id }) { row ->
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface)) {
                 Column(Modifier.clickable { open = if (open == row.id) 0 else row.id }.padding(16.dp).fillMaxWidth()) {
-                    Text((if (row.starred) "★ " else "") + row.name.ifEmpty { row.number.ifEmpty { stringResource(R.string.hidden_number) } }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(row.app.takeIf { it.isNotEmpty() }, stringResource(if (row.incoming) R.string.incoming else R.string.outgoing), DateUtils.formatDateTime(context, row.started, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL), duration(row.millis / 1000)).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(row.name, size = 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(row.name.ifEmpty { pretty(row.number).ifEmpty { stringResource(R.string.hidden_number) } }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(row.app.takeIf { it.isNotEmpty() }, stringResource(if (row.incoming) R.string.incoming else R.string.outgoing), DateUtils.formatDateTime(context, row.started, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL), duration(row.millis / 1000)).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (row.starred) Icon(painterResource(R.drawable.ic_star), stringResource(R.string.star), tint = MaterialTheme.colorScheme.primary)
+                    }
                     if (open == row.id) Details(app, actions, row)
                 }
             }

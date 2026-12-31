@@ -50,6 +50,26 @@ class CallNotifierTest {
         CallNotifier(app) { _, _ -> throw IllegalArgumentException("Not posted") }.show(call(Call.STATE_ACTIVE))
     }
 
+    @Test fun aCallForTheAgentStaysQuietAndRingsIfTheAgentCannot() {
+        val shown = mutableListOf<Notification>()
+        val notifier = CallNotifier(app) { _, made -> rule(made); shown += made }
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        fun loudness(made: Notification) = manager.getNotificationChannel(made.channelId).importance
+        val ringing = call(Call.STATE_RINGING)
+        notifier.show(ringing.copy(silent = true, forAgent = true))
+        shown.last().let {
+            assertEquals(null, it.fullScreenIntent)
+            assertEquals(android.app.NotificationManager.IMPORTANCE_LOW, loudness(it))
+            assertEquals("answer and hang up", 2, it.actions.size)
+            assertEquals(0, it.flags and Notification.FLAG_INSISTENT)
+        }
+        notifier.show(ringing)
+        shown.last().let {
+            assertNotNull(it.fullScreenIntent)
+            assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, loudness(it))
+        }
+    }
+
     @Test fun theAppLeadsBackToTheCall() {
         var opened = 0
         Calls.all.value = listOf(call(Call.STATE_ACTIVE))

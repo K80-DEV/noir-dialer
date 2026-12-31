@@ -60,7 +60,7 @@ class ScreeningService : CallScreeningService() {
                 val forged = android.os.Build.VERSION.SDK_INT >= 30 && details.callerNumberVerificationStatus == Connection.VERIFICATION_STATUS_FAILED
                 BlockRules.reason(caller.copy(spam = caller.spam || forged), app.settings.blocking(app.data), LocalDateTime.now()).also { blocked ->
                     val rules = app.settings.suspects()
-                    if (blocked == null && (rules.neighbours || rules.waves || rules.twice) && app.data.allowed().none { free -> Numbers.relaxed(free, number) }) {
+                    if (blocked == null && (rules.neighbours || rules.waves || rules.twice) && (app.data.allowed() + app.settings.list(Settings.RING_ALWAYS)).none { free -> Numbers.relaxed(free, number) }) {
                         val past = CallLogs(app).newest(300).filter { call -> call.number.isNotEmpty() }.map { call ->
                             // Short talks do not count: that is how long it takes to hang up on a machine.
                             Past(call.number, call.at, call.type == CallLog.Calls.OUTGOING_TYPE || call.seconds >= 30, call.name.isNotEmpty())
@@ -79,12 +79,15 @@ class ScreeningService : CallScreeningService() {
                             sim = details.accountHandle?.id.orEmpty(),
                             settings = app.settings.answering(),
                             agentBusy = agentBusy,
+                            always = AnswerRules.always(number, app.settings.list(Settings.RING_ALWAYS), forged),
                         )
                         agentScreen = plan == Plan.SCREEN
                     }
                 }
             }.getOrNull()
             val block = suspect && app().settings.on(Settings.SUSPECTS_BLOCK)
+            // Otherwise a call that the agent cannot take after all, such as one of an internet line, would never ring.
+            if (agentScreen && !suspect && reason == null) Calls.quietForAgent(Calls.number(details))
             answer(refuse = reason != null || block, silent = (suspect && !block) || agentScreen)
         }
         // Android waits five seconds at most. A slow phone lets the call through.

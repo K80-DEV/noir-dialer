@@ -60,8 +60,9 @@ class Uploads(private val context: Context, private val sender: (Kind) -> Sender
             val target = places[upload.target]
             val recording = rows[upload.recording]
             if (target == null || recording == null) { app.data.removeUpload(upload); continue }
-            val file = Recordings(context).file(recording)
-            val problem = if (!file.isFile) Refused("${file.name} ?") else attempt(target, parcel(recording, file)) { places[target.id] = it }
+            val sounds = Recordings(context)
+            val problem = if (!sounds.file(recording).isFile) Refused("${recording.file} ?")
+            else runCatching { sounds.read(recording) { file -> attempt(target, parcel(recording, file)) { places[target.id] = it } } }.getOrElse { it as? Exception ?: throw it }
             app.data.save(when {
                 problem == null -> upload.copy(state = Upload.SENT, problem = "")
                 problem is Refused || upload.tries + 1 >= MOST -> upload.copy(state = Upload.FAILED, tries = upload.tries + 1, problem = problem.message ?: problem.javaClass.simpleName)

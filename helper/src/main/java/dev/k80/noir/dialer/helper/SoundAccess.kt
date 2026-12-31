@@ -7,7 +7,8 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -36,7 +37,7 @@ class SoundAccess(
     private val bindLock = Any()
     private val generation = AtomicLong(0)
     private val watching = AtomicBoolean(false)
-    private val warmer = Executors.newSingleThreadExecutor { Thread(it, "sound-warm").apply { isDaemon = true } }
+    private val warmer = ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "sound-warm").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) }
 
     @Volatile private var link: ServiceConnection? = null
     @Volatile private var open: ICallSound? = null

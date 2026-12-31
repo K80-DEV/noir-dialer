@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import dev.k80.noir.dialer.PhoneApp
+import dev.k80.noir.dialer.data.AudioVault
 import dev.k80.noir.dialer.data.Recording
 import dev.k80.noir.dialer.data.Talk
 import dev.k80.noir.dialer.rules.Cleanup
@@ -20,6 +21,15 @@ class Recordings(private val context: Context) {
     private val folder get() = app.recorder.folder
 
     fun file(recording: Recording) = File(folder, File(recording.file).name)
+
+    /** Like [file], but always readable: a sealed recording is opened into a copy first. */
+    fun readable(recording: Recording) = AudioVault.openForUse(context, file(recording), app.vault)
+
+    /** Lets [use] read it, and leaves no open copy behind. */
+    inline fun <T> read(recording: Recording, use: (File) -> T): T {
+        val sound = readable(recording)
+        return try { use(sound) } finally { if (sound != file(recording)) sound.delete() }
+    }
 
     fun delete(recording: Recording) {
         file(recording).delete()
@@ -46,8 +56,7 @@ class Recordings(private val context: Context) {
     }
 
     fun share(recording: Recording): Intent {
-        val readable = dev.k80.noir.dialer.data.AudioVault.openForUse(context, file(recording), app.vault)
-        val place = FileProvider.getUriForFile(context, context.packageName + ".files", readable)
+        val place = FileProvider.getUriForFile(context, context.packageName + ".files", readable(recording))
         return Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if (recording.file.endsWith(".wav")) "audio/wav" else "audio/mp4")
             .putExtra(Intent.EXTRA_STREAM, place).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
     }

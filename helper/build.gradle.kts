@@ -12,8 +12,8 @@ android {
         applicationId = "dev.k80.noir.dialer.helper"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.6.0.5"
+        versionCode = 17
+        versionName = "0.6.0.7"
     }
     // The same lines in local.properties as for NOIR. Without it, the build is signed with the debug key.
     val keys = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }

@@ -28,9 +28,12 @@ object AnswerRules {
         sim: String,
         settings: AnswerSettings,
         agentBusy: Boolean = false,
+        always: Boolean = false,
     ): Plan = when {
         // Help must always get through, and nobody should be put on hold when the user is already speaking personally.
         !settings.on || emergency || (otherCall && !agentBusy) -> Plan.RING
+        // Who may always ring does not have to explain it to the agent first.
+        always -> if (settings.voicemail) Plan.RING_THEN_AGENT else Plan.RING
         sim.isNotEmpty() && sim in settings.sims -> Plan.SCREEN
         settings.screens == Screens.ALL || settings.screens == Screens.UNKNOWN && !known || settings.screens == Screens.SUSPECTS && suspect && !known -> Plan.SCREEN
         settings.voicemail -> Plan.RING_THEN_AGENT
@@ -42,6 +45,10 @@ object AnswerRules {
         if (fromMinutes == untilMinutes) false
         else if (fromMinutes < untilMinutes) nowMinutes in fromMinutes until untilMinutes
         else nowMinutes >= fromMinutes || nowMinutes < untilMinutes
+
+    /** Whether this number rings even if the phone is on silent. Not if the carrier says that the number is [forged]. */
+    fun always(number: String, numbers: List<String>, forged: Boolean): Boolean =
+        !forged && Numbers.clean(number).isNotEmpty() && numbers.any { Numbers.relaxed(it, number) }
 }
 
 /** A part of the day in which the user is busy, in minutes since midnight. */
